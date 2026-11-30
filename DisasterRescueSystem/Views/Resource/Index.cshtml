@@ -1,6 +1,20 @@
 @model IEnumerable<DisasterRescueSystem.Models.Resource>
-@{ ViewData["Title"]="Resource Management"; }
-<div class="page-heading"><div><small>EMERGENCY OPERATIONS</small><h1>Resource Management</h1><p>Track critical equipment, supplies, and personnel availability across agencies.</p></div><a class="btn btn-primary" asp-action="Create"><i data-lucide="plus" class="me-1"></i>Add Resource</a></div>
-<div class="panel"><div class="panel-header"><h2>Resource inventory</h2><span class="text-muted small">@Model.Count() records</span></div><div class="table-responsive"><table class="table mb-0"><thead><tr><th>Agency</th><th>Category</th><th>Resource</th><th>Available</th><th>Deployed</th><th></th></tr></thead><tbody>
-@foreach(var resource in Model){<tr><td>@resource.Agency?.Name</td><td>@resource.Category?.Name</td><td><strong>@resource.Name</strong></td><td>@resource.AvailableQuantity</td><td>@resource.DeployedQuantity</td><td><form asp-action="Delete" method="post"><input type="hidden" name="id" value="@resource.Id"/><button class="btn btn-sm btn-outline-danger" onclick="return confirm('Delete this resource?')">Delete</button></form></td></tr>}
+@{
+    ViewData["Title"] = "Resource Management";
+    var resources = Model.ToList();
+    var canManageResources = User.IsInRole("SuperAdmin") || User.IsInRole("RescueAgency");
+}
+<div class="page-heading">
+    <div><small>EMERGENCY OPERATIONS</small><h1>Resource Management</h1><p>Track critical equipment, supplies, and personnel availability across agencies.</p></div>
+    @if (canManageResources)
+    {
+        <a class="btn btn-primary" asp-action="Create"><i data-lucide="plus" class="me-1"></i>Add Resource</a>
+    }
+</div>
+<div class="panel"><div class="panel-header"><h2>Resource inventory</h2><span class="text-muted small">@resources.Count records</span></div><div class="table-responsive"><table class="table mb-0"><thead><tr><th>Agency</th><th>Category</th><th>Resource</th><th>Available</th><th>Allocated</th><th>Deployed</th>@if (canManageResources){<th></th>}</tr></thead><tbody>
+@foreach(var resource in resources){<tr><td>@resource.Agency?.Name</td><td>@resource.Category?.Name</td><td><strong>@resource.Name</strong></td><td>@resource.AvailableQuantity</td><td>@resource.AllocatedQuantity</td><td>@resource.DeployedQuantity</td>@if (canManageResources){<td><form asp-action="Delete" method="post"><input type="hidden" name="id" value="@resource.Id"/><button class="btn btn-sm btn-outline-danger" onclick="return confirm('Delete this resource?')">Delete</button></form></td>}</tr>}
+@if (resources.Count == 0)
+{
+    <tr><td colspan="@(canManageResources ? 7 : 6)" class="text-center text-muted py-4">No resources are registered yet.</td></tr>
+}
 </tbody></table></div></div>

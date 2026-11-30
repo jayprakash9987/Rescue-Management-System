@@ -1,37 +1,50 @@
 @model DisasterRescueSystem.Models.RegisterViewModel
 @{
-    ViewData["Title"] = "Create Account";
+    Layout = "_AuthLayout";
+    ViewData["Title"] = "Create account";
 }
-<div class="panel p-4 mx-auto" style="max-width:420px;margin-top:60px">
-    <h3>Create your RESQNET account</h3>
-    <p class="text-muted">New accounts are registered as Rescue Team members.</p>
-    <p class="text-muted">You will verify your email with a code before signing in.</p>
-    <form asp-action="Register" asp-route-returnUrl="@ViewBag.ReturnUrl" method="post">
-        <div asp-validation-summary="ModelOnly" class="text-danger"></div>
-        <label asp-for="FullName" class="form-label mt-3"></label>
-        <input asp-for="FullName" class="form-control" autocomplete="name" />
-        <span asp-validation-for="FullName" class="text-danger"></span>
-
-        <label asp-for="Email" class="form-label mt-3"></label>
-        <input asp-for="Email" class="form-control" autocomplete="email" />
-        <span asp-validation-for="Email" class="text-danger"></span>
-
-        <label asp-for="Password" class="form-label mt-3"></label>
-        <input asp-for="Password" class="form-control" autocomplete="new-password" />
-        <span asp-validation-for="Password" class="text-danger"></span>
-
-        <label asp-for="ConfirmPassword" class="form-label mt-3"></label>
-        <input asp-for="ConfirmPassword" class="form-control" autocomplete="new-password" />
-        <span asp-validation-for="ConfirmPassword" class="text-danger"></span>
-
-        <button class="btn btn-danger w-100 mt-4" type="submit">Create Account</button>
-    </form>
-
-    <div class="text-center text-muted my-3">or</div>
-    <a class="btn btn-outline-dark w-100" asp-action="GoogleLogin" asp-route-returnUrl="@ViewBag.ReturnUrl" asp-route-isRegister="true">Sign up with Google</a>
-    @if (ViewBag.GoogleConfigured != true)
-    {
-        <p class="text-muted text-center mt-2 mb-0">Google sign-up requires OAuth client configuration.</p>
-    }
-    <p class="text-center mt-3 mb-0">Already registered? <a asp-action="Login" asp-route-returnUrl="@ViewBag.ReturnUrl">Sign in</a></p>
+<div class="auth-heading">
+    <span class="auth-eyebrow">JOIN THE RESPONSE TEAM</span>
+    <h1>Create your account</h1>
+    <p>Register to coordinate resources and support emergency response.</p>
 </div>
+<form asp-action="Register" asp-route-returnUrl="@ViewBag.ReturnUrl" method="post" class="auth-form">
+    <div asp-validation-summary="ModelOnly" class="auth-validation" role="alert"></div>
+    <div class="mb-3">
+        <label asp-for="FullName" class="form-label"></label>
+        <input asp-for="FullName" class="form-control auth-input" autocomplete="name" autofocus />
+        <span asp-validation-for="FullName" class="auth-field-error"></span>
+    </div>
+    <div class="mb-3">
+        <label asp-for="Email" class="form-label"></label>
+        <input asp-for="Email" class="form-control auth-input" autocomplete="email" inputmode="email" />
+        <span asp-validation-for="Email" class="auth-field-error"></span>
+    </div>
+    <div class="mb-3">
+        <label asp-for="Password" class="form-label"></label>
+        <input asp-for="Password" class="form-control auth-input" autocomplete="new-password" />
+        <span asp-validation-for="Password" class="auth-field-error"></span>
+    </div>
+    <div class="mb-3">
+        <label asp-for="ConfirmPassword" class="form-label"></label>
+        <input asp-for="ConfirmPassword" class="form-control auth-input" autocomplete="new-password" />
+        <span asp-validation-for="ConfirmPassword" class="auth-field-error"></span>
+    </div>
+    <p class="auth-role-note">New accounts are registered as Rescue Team members.</p>
+    <button class="btn btn-danger auth-submit" type="submit">Create account</button>
+</form>
+
+@if (ViewBag.GoogleConfigured == true)
+{
+    <div class="auth-divider"><span>or</span></div>
+    <a class="btn btn-outline-secondary auth-google" asp-action="GoogleLogin" asp-route-returnUrl="@ViewBag.ReturnUrl" asp-route-isRegister="true">Sign up with Google</a>
+}
+else
+{
+    <p class="auth-config-note">Google sign-up is unavailable until OAuth is configured.</p>
+}
+<p class="auth-footer">Already have an account? <a asp-action="Login" asp-route-returnUrl="@ViewBag.ReturnUrl">Sign in</a></p>
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+}

@@ -8,7 +8,19 @@
 <div class="col-md-4"><label class="form-label">State</label><input asp-for="State" class="form-control" required /></div>
 <div class="col-md-4"><label class="form-label">District</label><input asp-for="District" class="form-control" required /></div>
 <div class="col-md-4"><label class="form-label">Location</label><input asp-for="Location" class="form-control" required /></div>
-<div class="col-md-4"><label class="form-label">Latitude</label><input asp-for="Latitude" type="number" step="any" class="form-control" required /></div>
-<div class="col-md-4"><label class="form-label">Longitude</label><input asp-for="Longitude" type="number" step="any" class="form-control" required /></div>
+<div class="col-md-4"><label class="form-label">Latitude</label><input asp-for="Latitude" id="alert-latitude" type="number" step="any" class="form-control" required /></div>
+<div class="col-md-4"><label class="form-label">Longitude</label><input asp-for="Longitude" id="alert-longitude" type="number" step="any" class="form-control" required /></div>
 <div class="col-md-4"><label class="form-label">Severity</label><select asp-for="Severity" asp-items="Html.GetEnumSelectList<DisasterRescueSystem.Models.AlertSeverity>()" class="form-select"></select></div>
-</div><button class="btn btn-danger mt-3">Publish Alert</button></form></div>
+</div>
+<div class="location-picker-toolbar mt-3">
+    <div><strong>Pin the incident location</strong><small>Search the entered address, click the map, or enter coordinates. Address searches are sent to OpenStreetMap.</small></div>
+    <button id="alert-locate-button" class="btn btn-outline-primary" type="button"><i data-lucide="locate-fixed" class="me-1"></i>Use device location</button>
+</div>
+<div class="mb-2"><button id="alert-geocode-button" class="btn btn-sm btn-outline-secondary" type="button">Find address on map</button></div>
+<div id="alert-location-map" class="location-picker-map" role="application" aria-label="Select incident location on the map"></div>
+<p id="alert-location-status" class="location-picker-status" role="status">Choose the incident's real location on the map.</p>
+<div data-location-picker data-map-id="alert-location-map" data-latitude-input="alert-latitude" data-longitude-input="alert-longitude" data-status-id="alert-location-status" data-locate-button-id="alert-locate-button" data-geocode-button-id="alert-geocode-button" data-address-inputs="Location,District,State"></div>
+<button class="btn btn-danger mt-3">Publish Alert</button></form></div>
+@section Scripts {
+    <script src="~/js/location-picker.js" asp-append-version="true"></script>
+}

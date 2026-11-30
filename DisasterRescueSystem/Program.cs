@@ -2,36 +2,38 @@ using DisasterRescueSystem.Data;
 using DisasterRescueSystem.Models;
 using DisasterRescueSystem.Services;
 using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
-using SameSiteMode = Microsoft.AspNetCore.Http.SameSiteMode;
+using MongoDB.Bson;
+using MongoDB.Driver;
 
 var builder = WebApplication.CreateBuilder(args);
+
+var mongoConnectionString = builder.Configuration["MongoDB:ConnectionString"];
+var mongoDatabaseName = builder.Configuration["MongoDB:DatabaseName"];
+if (string.IsNullOrWhiteSpace(mongoConnectionString) || string.IsNullOrWhiteSpace(mongoDatabaseName))
+    throw new InvalidOperationException("Configure MongoDB:ConnectionString and MongoDB:DatabaseName before starting the application.");
+
+builder.Services.AddSingleton<IMongoClient>(_ => new MongoClient(mongoConnectionString));
+builder.Services.AddSingleton<IMongoDatabase>(services =>
+    services.GetRequiredService<IMongoClient>().GetDatabase(mongoDatabaseName));
 
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
 
-builder.Services.AddIdentity<ApplicationUser, IdentityRole>(options =>
+builder.Services.AddIdentity<ApplicationUser, ApplicationRole>(options =>
 {
     options.Password.RequireDigit = true;
     options.Password.RequiredLength = 8;
-    options.Password.RequireUppercase = true;
+    options.Password.RequireUppercase = false;
     options.Password.RequireNonAlphanumeric = false;
+    options.User.RequireUniqueEmail = true;
 })
-.AddEntityFrameworkStores<ApplicationDbContext>()
+.AddUserStore<MongoUserStore>()
+.AddRoleStore<MongoRoleStore>()
 .AddDefaultTokenProviders();
 
-var authentication = builder.Services.AddAuthentication()
-    .AddCookie(EmailOtpDefaults.AuthenticationScheme, options =>
-    {
-        options.Cookie.Name = ".Resqnet.EmailOtp";
-        options.Cookie.HttpOnly = true;
-        options.Cookie.SameSite = SameSiteMode.Strict;
-        options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
-        options.ExpireTimeSpan = TimeSpan.FromMinutes(5);
-        options.SlidingExpiration = false;
-    });
+var authentication = builder.Services.AddAuthentication();
 
 var googleClientId = builder.Configuration["Authentication:Google:ClientId"];
 var googleClientSecret = builder.Configuration["Authentication:Google:ClientSecret"];
@@ -60,11 +62,13 @@ builder.Services.ConfigureApplicationCookie(options =>
 
 builder.Services.AddScoped<INearbyAgencyService, NearbyAgencyService>();
 builder.Services.AddScoped<IEmailSender, SmtpEmailSender>();
-builder.Services.AddScoped<EmailOtpService>();
 builder.Services.AddControllersWithViews();
 builder.Services.AddSignalR();
 
 var app = builder.Build();
+
+var identityDatabase = app.Services.GetRequiredService<IMongoDatabase>();
+await identityDatabase.RunCommandAsync<BsonDocument>(new BsonDocument("ping", 1));
 
 if (!app.Environment.IsDevelopment())
 {
@@ -84,12 +88,15 @@ app.MapControllerRoute(name: "default", pattern: "{controller=Home}/{action=Inde
 try
 {
     using var scope = app.Services.CreateScope();
-    var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-    await db.Database.MigrateAsync();
-    var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole>>();
+    var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<ApplicationRole>>();
     var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
     foreach (var role in new[] { "SuperAdmin", "RescueAgency", "EmergencyAuthority", "RescueTeam" })
-        if (!await roleManager.RoleExistsAsync(role)) await roleManager.CreateAsync(new IdentityRole(role));
+    {
+        if (await roleManager.RoleExistsAsync(role)) continue;
+        var roleResult = await roleManager.CreateAsync(new ApplicationRole(role));
+        if (!roleResult.Succeeded)
+            throw new InvalidOperationException($"Could not create the {role} role: {string.Join("; ", roleResult.Errors.Select(error => error.Code))}");
+    }
 
     var initialAdminEmail = app.Configuration["InitialAdmin:Email"];
     var initialAdminPassword = app.Configuration["InitialAdmin:Password"];
@@ -128,7 +135,18 @@ try
     {
         app.Logger.LogWarning("InitialAdmin:Email and InitialAdmin:Password must both be configured to provision an administrator.");
     }
+}
+catch (Exception ex)
+{
+    app.Logger.LogCritical(ex, "MongoDB account-store initialization failed.");
+    throw;
+}
 
+try
+{
+    using var scope = app.Services.CreateScope();
+    var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+    await db.Database.MigrateAsync();
     if (!await db.ResourceCategories.AnyAsync())
     {
         db.ResourceCategories.AddRange(

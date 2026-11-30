@@ -32,10 +32,17 @@ public class DisasterApiController : ControllerBase
         _db.DisasterAlerts.Add(alert);
         await _db.SaveChangesAsync();
         await _hub.Clients.All.SendAsync("NewDisasterAlert", alert);
+        await _hub.Clients.All.SendAsync("AnalyticsChanged");
         return CreatedAtAction(nameof(Get), new { id = alert.Id }, alert);
     }
     [HttpPut("{id:int}")]
     [Authorize(Roles = "SuperAdmin,EmergencyAuthority,RescueAgency,RescueTeam")]
     public async Task<IActionResult> Update(int id, DisasterAlert alert)
-    { if (id != alert.Id) return BadRequest(); _db.Entry(alert).State = EntityState.Modified; await _db.SaveChangesAsync(); return NoContent(); }
+    {
+        if (id != alert.Id) return BadRequest();
+        _db.Entry(alert).State = EntityState.Modified;
+        await _db.SaveChangesAsync();
+        await _hub.Clients.All.SendAsync("AnalyticsChanged");
+        return NoContent();
+    }
 }

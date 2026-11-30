@@ -1,0 +1,102 @@
+@model DisasterRescueSystem.Models.Agency
+@{
+    ViewData["Title"] = "Agency Profile";
+    var locationPoints = Model.Locations.OrderByDescending(x => x.UpdatedAt).ToList();
+    var resourceItems = Model.Resources.ToList();
+}
+
+<div class="page-heading agency-profile-heading">
+    <div>
+        <small>AGENCY MANAGEMENT / PROFILE</small>
+        <h1>@Model.Name</h1>
+        <p>@Model.Category · Registration @Model.RegistrationNumber</p>
+    </div>
+    <div class="d-flex gap-2 flex-wrap">
+        <a class="btn btn-outline-secondary" asp-action="Index"><i data-lucide="arrow-left" class="me-1"></i>All agencies</a>
+        @if (User.IsInRole("SuperAdmin"))
+        {
+            <form asp-action="Verify" method="post" class="d-flex gap-2">
+                <input type="hidden" name="id" value="@Model.Id" />
+                <button name="status" value="Approved" class="btn btn-success">Approve</button>
+                <button name="status" value="Rejected" class="btn btn-outline-danger">Reject</button>
+            </form>
+        }
+    </div>
+</div>
+
+<div class="agency-profile-banner panel">
+    <span class="agency-profile-mark"><i data-lucide="building-2"></i></span>
+    <div class="agency-profile-banner-copy"><strong>@Model.Name</strong><span>@Model.District, @Model.State</span></div>
+    <span class="status @Model.Status.ToString().ToLower()">@Model.Status</span>
+    <span class="agency-operational @(Model.IsOperational ? "is-operational" : "is-paused")"><i></i>@(Model.IsOperational ? "Operational" : "Not operational")</span>
+</div>
+
+<section class="agency-profile-stats">
+    <article class="panel agency-summary-card"><span class="stat-icon stat-blue"><i data-lucide="calendar-days"></i></span><strong>@(Model.RegisteredAtUtc?.ToString("dd MMM yyyy") ?? "Not recorded")</strong><span>Registration date</span></article>
+    <article class="panel agency-summary-card"><span class="stat-icon stat-green"><i data-lucide="map-pin"></i></span><strong>@(locationPoints.Count + 1)</strong><span>Registered location points</span></article>
+    <article class="panel agency-summary-card"><span class="stat-icon stat-orange"><i data-lucide="package"></i></span><strong>@resourceItems.Count</strong><span>Resource records</span></article>
+</section>
+
+<div class="agency-profile-grid">
+    <section class="panel agency-profile-section">
+        <div class="panel-header"><h2>Registration details</h2></div>
+        <dl class="agency-detail-list">
+            <div><dt>Registration number</dt><dd>@Model.RegistrationNumber</dd></div>
+            <div><dt>Agency category</dt><dd>@Model.Category</dd></div>
+            <div><dt>Email</dt><dd><a href="mailto:@Model.Email">@Model.Email</a></dd></div>
+            <div><dt>Contact number</dt><dd><a href="tel:@Model.ContactNumber">@Model.ContactNumber</a></dd></div>
+            <div><dt>Address</dt><dd>@Model.Address</dd></div>
+            <div><dt>District / State</dt><dd>@Model.District, @Model.State</dd></div>
+            <div><dt>Registered</dt><dd>@(Model.RegisteredAtUtc?.ToString("dd MMM yyyy, HH:mm 'UTC'") ?? "Date not recorded for this agency")</dd></div>
+            @if (!string.IsNullOrWhiteSpace(Model.RegistrationCertificatePath))
+            {
+                <div><dt>Registration certificate</dt><dd><a href="@Model.RegistrationCertificatePath" target="_blank" rel="noopener noreferrer">View submitted certificate</a></dd></div>
+            }
+        </dl>
+    </section>
+
+    <section class="panel agency-profile-section">
+        <div class="panel-header"><h2>Registered locations</h2><span class="small text-muted">@locationPoints.Count + 1 points</span></div>
+        <div class="agency-location-list">
+            <article class="agency-location-row">
+                <span class="reports-activity-icon is-mission"><i data-lucide="map-pin"></i></span>
+                <div><strong>Primary registration location</strong><small>@Model.Address · @Model.District, @Model.State</small><small>Coordinates: @Model.Latitude.ToString("F5"), @Model.Longitude.ToString("F5")</small></div>
+                <time>@(Model.RegisteredAtUtc?.ToString("dd MMM yyyy") ?? "Date not recorded")</time>
+            </article>
+            @foreach (var location in locationPoints)
+            {
+                <article class="agency-location-row">
+                    <span class="reports-activity-icon is-alert"><i data-lucide="locate-fixed"></i></span>
+                    <div><strong>Updated agency location</strong><small>Coordinates: @location.Latitude.ToString("F5"), @location.Longitude.ToString("F5")</small></div>
+                    <time>@location.UpdatedAt.ToString("dd MMM yyyy, HH:mm 'UTC'")</time>
+                </article>
+            }
+            @if (locationPoints.Count == 0)
+            {
+                <p class="agency-profile-empty">No additional location updates have been recorded.</p>
+            }
+        </div>
+    </section>
+
+    <section class="panel agency-profile-section agency-profile-resources">
+        <div class="panel-header"><h2>Agency resources</h2><span class="small text-muted">@resourceItems.Count records</span></div>
+        @if (resourceItems.Count == 0)
+        {
+            <p class="agency-profile-empty">No resources are registered to this agency.</p>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table mb-0">
+                    <thead><tr><th>Resource</th><th>Category</th><th>Available</th><th>Allocated</th><th>Deployed</th></tr></thead>
+                    <tbody>
+                        @foreach (var resource in resourceItems)
+                        {
+                            <tr><td><strong>@resource.Name</strong></td><td>@(resource.Category?.Name ?? "Uncategorized")</td><td>@resource.AvailableQuantity</td><td>@resource.AllocatedQuantity</td><td>@resource.DeployedQuantity</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+</div>

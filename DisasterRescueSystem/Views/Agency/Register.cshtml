@@ -13,9 +13,22 @@
 <div class="col-md-3"><label class="form-label">State</label><input asp-for="State" class="form-control" required /></div>
 <div class="col-md-3"><label class="form-label">District</label><input asp-for="District" class="form-control" required /></div>
 <div class="col-12"><label class="form-label">Full Address</label><textarea asp-for="Address" class="form-control" required></textarea></div>
-<div class="col-md-6"><label class="form-label">Latitude</label><input asp-for="Latitude" type="number" step="any" class="form-control" required /></div>
-<div class="col-md-6"><label class="form-label">Longitude</label><input asp-for="Longitude" type="number" step="any" class="form-control" required /></div>
+<div class="col-md-6"><label class="form-label">Latitude</label><input asp-for="Latitude" id="agency-latitude" type="number" step="any" class="form-control" required /></div>
+<div class="col-md-6"><label class="form-label">Longitude</label><input asp-for="Longitude" id="agency-longitude" type="number" step="any" class="form-control" required /></div>
+<div class="col-12">
+    <div class="location-picker-toolbar">
+        <div><strong>Pin the agency location</strong><small>Search the entered address, click the map, or enter coordinates. Address searches are sent to OpenStreetMap.</small></div>
+        <button id="agency-locate-button" class="btn btn-outline-primary" type="button"><i data-lucide="locate-fixed" class="me-1"></i>Use device location</button>
+    </div>
+    <div class="mb-2"><button id="agency-geocode-button" class="btn btn-sm btn-outline-secondary" type="button">Find address on map</button></div>
+    <div id="agency-location-map" class="location-picker-map" role="application" aria-label="Select agency location on the map"></div>
+    <p id="agency-location-status" class="location-picker-status" role="status">Choose the agency's real location on the map.</p>
+    <div data-location-picker data-map-id="agency-location-map" data-latitude-input="agency-latitude" data-longitude-input="agency-longitude" data-status-id="agency-location-status" data-locate-button-id="agency-locate-button" data-geocode-button-id="agency-geocode-button" data-address-inputs="Address,District,State"></div>
+</div>
 <div class="col-12"><label class="form-label">Registration Certificate</label><input name="certificate" type="file" class="form-control" /></div>
 </div>
 <button class="btn btn-danger mt-3">Submit Registration</button>
 </form></div>
+@section Scripts {
+    <script src="~/js/location-picker.js" asp-append-version="true"></script>
+}

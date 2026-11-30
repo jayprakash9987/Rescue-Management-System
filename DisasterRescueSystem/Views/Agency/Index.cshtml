@@ -1,8 +1,45 @@
 @model IEnumerable<DisasterRescueSystem.Models.Agency>
-@{ ViewData["Title"]="Registered Agencies"; }
-<div class="page-heading"><div><small>AGENCY MANAGEMENT</small><h1>Registered Agencies</h1><p>Review and coordinate verified organizations in the RESQNET network.</p></div><a class="btn btn-primary" asp-action="Register"><i data-lucide="plus" class="me-1"></i>Register Agency</a></div>
-<div class="panel"><div class="panel-header"><h2>Agency directory</h2><span class="text-muted small">@Model.Count() records</span></div><div class="panel-search"><div class="input-group" style="max-width:360px"><span class="input-group-text"><i data-lucide="search"></i></span><input class="form-control" data-table-filter="agency-table" placeholder="Search agencies..." /></div></div><div class="table-responsive"><table id="agency-table" class="table mb-0"><thead><tr><th>Agency</th><th>Category</th><th>Location</th><th>Status</th><th>Action</th></tr></thead><tbody>
-@foreach(var agency in Model){<tr><td><strong>@agency.Name</strong><div class="small text-muted">@agency.RegistrationNumber</div></td><td>@agency.Category</td><td>@agency.District, @agency.State</td><td><span class="status @agency.Status.ToString().ToLower()">@agency.Status</span></td><td>
-<form asp-action="Verify" method="post" class="d-flex gap-1"><input type="hidden" name="id" value="@agency.Id"/><button name="status" value="Approved" class="btn btn-sm btn-success">Approve</button><button name="status" value="Rejected" class="btn btn-sm btn-outline-danger">Reject</button></form>
-</td></tr>}
-</tbody></table></div></div>
+@{
+    ViewData["Title"] = "Registered Agencies";
+    var agencies = Model.ToList();
+}
+<div class="page-heading">
+    <div><small>AGENCY MANAGEMENT</small><h1>Registered Agencies</h1><p>Browse agency profiles, registration details, and submitted locations.</p></div>
+    <a class="btn btn-primary" asp-action="Register"><i data-lucide="plus" class="me-1"></i>Register Agency</a>
+</div>
+<div class="agency-summary">
+    <div class="panel agency-summary-card"><span class="stat-icon stat-blue"><i data-lucide="building-2"></i></span><strong>@agencies.Count</strong><span>Total registered agencies</span></div>
+    <div class="panel agency-summary-card"><span class="stat-icon stat-green"><i data-lucide="map-pin"></i></span><strong>@agencies.Sum(x => x.Locations.Count + 1)</strong><span>Registered location points</span></div>
+    <div class="panel agency-summary-card"><span class="stat-icon stat-orange"><i data-lucide="clock-3"></i></span><strong>@agencies.Count(x => x.Status == DisasterRescueSystem.Models.AgencyStatus.Pending)</strong><span>Awaiting verification</span></div>
+</div>
+<div class="panel">
+    <div class="panel-header"><h2>Agency directory</h2><span class="text-muted small">@agencies.Count records</span></div>
+    <div class="panel-search"><div class="input-group" style="max-width:360px"><span class="input-group-text"><i data-lucide="search"></i></span><input class="form-control" data-table-filter="agency-table" value="@ViewBag.Search" placeholder="Search agencies, locations, or registration numbers..." /></div></div>
+    <div class="table-responsive">
+        <table id="agency-table" class="table mb-0">
+            <thead><tr><th>Agency</th><th>Category</th><th>Registered location</th><th>Registered date</th><th>Locations</th><th>Status</th><th>Details</th>@if (User.IsInRole("SuperAdmin")){<th>Verification</th>}</tr></thead>
+            <tbody>
+                @if (agencies.Count == 0)
+                {
+                    <tr><td colspan="@(User.IsInRole("SuperAdmin") ? 8 : 7)" class="text-center text-muted py-5">No agencies have registered yet.</td></tr>
+                }
+                @foreach (var agency in agencies)
+                {
+                    <tr>
+                        <td><a class="agency-name-link" asp-action="Details" asp-route-id="@agency.Id"><strong>@agency.Name</strong></a><div class="small text-muted">@agency.RegistrationNumber</div></td>
+                        <td>@agency.Category</td>
+                        <td>@agency.District, @agency.State</td>
+                        <td>@(agency.RegisteredAtUtc?.ToString("dd MMM yyyy") ?? "Not recorded")</td>
+                        <td>@(agency.Locations.Count + 1)</td>
+                        <td><span class="status @agency.Status.ToString().ToLower()">@agency.Status</span></td>
+                        <td><a class="btn btn-sm btn-outline-primary" asp-action="Details" asp-route-id="@agency.Id">View profile</a></td>
+                        @if (User.IsInRole("SuperAdmin"))
+                        {
+                            <td><form asp-action="Verify" method="post" class="d-flex gap-1"><input type="hidden" name="id" value="@agency.Id" /><button name="status" value="Approved" class="btn btn-sm btn-success">Approve</button><button name="status" value="Rejected" class="btn btn-sm btn-outline-danger">Reject</button></form></td>
+                        }
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>

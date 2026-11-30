@@ -13,6 +13,9 @@ public class RescueMission
     public MissionPriority Priority { get; set; }
     public MissionStatus Status { get; set; } = MissionStatus.Pending;
     public DateTime AssignmentDate { get; set; } = DateTime.UtcNow;
+    public DateTime? StartedAtUtc { get; set; }
+    public DateTime? CompletedAtUtc { get; set; }
+    public DateTime? StatusUpdatedAtUtc { get; set; }
     public int? DisasterAlertId { get; set; }
     public DisasterAlert? DisasterAlert { get; set; }
     public ICollection<MissionAssignment> Assignments { get; set; } = new List<MissionAssignment>();

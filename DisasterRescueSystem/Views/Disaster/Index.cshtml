@@ -1,5 +1,23 @@
 @model IEnumerable<DisasterRescueSystem.Models.DisasterAlert>
-@{ ViewData["Title"]="Emergency Alerts"; }
+@using System.Text.Json
+@{
+    ViewData["Title"] = "Emergency Alerts";
+    var alerts = Model.ToList();
+    var mapPoints = alerts.Select(alert => new
+    {
+        title = alert.Title,
+        address = $"{alert.Location}, {alert.District}, {alert.State}",
+        detail = $"{alert.DisasterType} · {alert.Severity} · {(alert.IsActive ? "Active" : "Resolved")}",
+        latitude = alert.Latitude,
+        longitude = alert.Longitude,
+        color = alert.IsActive ? "#e63946" : "#64748b",
+        nearbyUrl = Url.Action("Nearby", new { id = alert.Id })
+    }).Where(point =>
+        double.IsFinite(point.latitude) && double.IsFinite(point.longitude) &&
+        point.latitude is >= -90 and <= 90 && point.longitude is >= -180 and <= 180 &&
+        (point.latitude != 0 || point.longitude != 0))
+    .ToList();
+}
 <div class="page-heading"><div><small>EMERGENCY OPERATIONS</small><h1>Emergency Alerts</h1><p>Create, monitor, and coordinate response to active disaster incidents.</p></div>
     @if (User.IsInRole("SuperAdmin") || User.IsInRole("EmergencyAuthority") || User.IsInRole("RescueAgency") || User.IsInRole("RescueTeam"))
     {
@@ -10,17 +28,47 @@
         <a class="btn btn-outline-danger" asp-controller="Account" asp-action="Login" asp-route-returnUrl="@Url.Action("Create", "Disaster")">Sign in to create an alert</a>
     }
 </div>
-<div class="panel"><div class="panel-header"><h2>Incident register</h2><span class="text-muted small">@Model.Count() alerts</span></div><div class="table-responsive"><table class="table mb-0"><thead><tr><th>Title</th><th>Type</th><th>Location</th><th>Severity</th><th>Status</th><th></th></tr></thead><tbody>
-@foreach(var alert in Model){<tr><td><strong>@alert.Title</strong></td><td>@alert.DisasterType</td><td>@alert.Location</td><td>@alert.Severity</td><td>@(alert.IsActive?"Active":"Resolved")</td><td><a class="btn btn-sm btn-outline-primary" asp-action="Nearby" asp-route-id="@alert.Id">Find Agencies</a></td></tr>}
-@if (!Model.Any())
+<section class="panel mb-3">
+    <div class="panel-header"><h2>Reported incident locations</h2><span class="text-muted small">@mapPoints.Count mapped alerts</span></div>
+    <div id="alerts-map" class="alert-map" role="application" aria-label="Map showing reported emergency alerts"></div>
+    @if (mapPoints.Count == 0)
+    {
+        <p class="map-empty-state">No alerts with valid coordinates are available to map.</p>
+    }
+</section>
+<div class="panel"><div class="panel-header"><h2>Incident register</h2><span class="text-muted small">@alerts.Count alerts</span></div><div class="table-responsive"><table class="table mb-0"><thead><tr><th>Title</th><th>Type</th><th>Location / address</th><th>Coordinates</th><th>Severity</th><th>Status</th><th></th></tr></thead><tbody>
+@foreach(var alert in alerts){<tr><td><strong>@alert.Title</strong></td><td>@alert.DisasterType</td><td>@alert.Location, @alert.District, @alert.State</td><td>@alert.Latitude.ToString("F5"), @alert.Longitude.ToString("F5")</td><td>@alert.Severity</td><td>@(alert.IsActive?"Active":"Resolved")</td><td><a class="btn btn-sm btn-outline-primary" asp-action="Nearby" asp-route-id="@alert.Id">Map &amp; nearby agencies</a></td></tr>}
+@if (alerts.Count == 0)
 {
-    <tr><td colspan="6" class="text-center text-muted py-4">No alerts have been reported.</td></tr>
+    <tr><td colspan="7" class="text-center text-muted py-4">No alerts have been reported.</td></tr>
 }
 </tbody></table></div></div>
 @section Scripts {
 <script>
+const alertMapPoints=@Html.Raw(JsonSerializer.Serialize(mapPoints));
+const alertMap=L.map('alerts-map').setView([20.5937,78.9629],5);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap contributors'}).addTo(alertMap);
+const alertBounds=[];
+for(const point of alertMapPoints){
+    const position=[point.latitude,point.longitude];
+    alertBounds.push(position);
+    const popup=document.createElement('div');
+    for(const [text,tag] of [[point.title,'strong'],[point.address,'div'],[point.detail,'div']]){
+        const element=document.createElement(tag);
+        element.textContent=text;
+        popup.appendChild(element);
+    }
+    const nearbyLink=document.createElement('a');
+    nearbyLink.href=point.nearbyUrl;
+    nearbyLink.textContent='View nearby agencies and distances';
+    popup.appendChild(nearbyLink);
+    L.circleMarker(position,{radius:9,color:'#fff',fillColor:point.color,fillOpacity:1,weight:2}).bindPopup(popup).addTo(alertMap);
+}
+if(alertBounds.length===1) alertMap.setView(alertBounds[0],12);
+else if(alertBounds.length>1) alertMap.fitBounds(alertBounds,{padding:[28,28]});
 const alertHub = new signalR.HubConnectionBuilder().withUrl('/hubs/rescue').withAutomaticReconnect().build();
 alertHub.on('NewDisasterAlert', () => window.location.reload());
+alertHub.on('AnalyticsChanged', () => window.location.reload());
 alertHub.start().catch(error => console.error('Unable to connect to live alert updates.', error));
 </script>
 }

@@ -2,7 +2,7 @@
 
 This repository contains two independent applications:
 
-- **DisasterRescueSystem** — ASP.NET Core MVC incident coordination app using SQL Server, ASP.NET Identity, and SignalR.
+- **DisasterRescueSystem** — ASP.NET Core MVC incident coordination app using SQL Server for operations data, MongoDB for account identity, and SignalR.
 - **resqnet-auth** — standalone React and Express authentication service using MongoDB. It has its own setup and is not connected to the ASP.NET application's identity database.
 
 ## DisasterRescueSystem
@@ -11,6 +11,7 @@ This repository contains two independent applications:
 
 - .NET 10 SDK
 - SQL Server LocalDB for the default development connection, or another SQL Server connection string
+- MongoDB 7+ locally or a MongoDB connection string for account storage
 
 ### Run locally
 
@@ -24,11 +25,35 @@ dotnet run --launch-profile http
 
 Open [http://localhost:5133](http://localhost:5133). The app applies EF Core migrations at startup. The default connection uses LocalDB and is configured in `appsettings.json`; override it with the `ConnectionStrings__DefaultConnection` environment variable when using another SQL Server.
 
+Account credentials and roles are stored in MongoDB. The default development configuration connects to `mongodb://127.0.0.1:27017` and uses the `DisasterRescueSystemIdentity` database. For another MongoDB deployment, set these server-side environment variables before starting the app:
+
+```powershell
+$env:MongoDB__ConnectionString = "your-mongodb-connection-string"
+$env:MongoDB__DatabaseName = "DisasterRescueSystemIdentity"
+```
+
+Keep authenticated MongoDB connection strings in environment variables or a secret manager; never put them in frontend code or commit them.
+
 Build the app with:
 
 ```powershell
 dotnet build
 ```
+
+### Railway deployment preparation
+
+The ASP.NET app can be built by Railway from the `DisasterRescueSystem` directory using its `Dockerfile`. Keep the service private until the administrator account has a strong, rotated password. A private Railway service is not a public website link.
+
+Before deploying, provide Railway variables using its private variable/secrets settings:
+
+- `ConnectionStrings__DefaultConnection` — a network-accessible SQL Server connection string.
+- `MongoDB__ConnectionString` — a network-accessible MongoDB connection string.
+- `MongoDB__DatabaseName` — the Identity database name.
+- `ASPNETCORE_ENVIRONMENT` — `Production`.
+
+The checked-in development configuration points to local services (LocalDB and `127.0.0.1`); those endpoints cannot be used by a Railway container. Existing SQL Server records and MongoDB Identity accounts must be backed up and migrated to reachable hosted databases before switching the service over. Do not copy connection strings or passwords into source control. Setting `InitialAdmin__Password` only creates an administrator when that email is absent; it does not rotate an existing account's password.
+
+This repository is prepared for a Railway Docker build, but deployment and data migration still require an authenticated Railway project and hosted database connection details. Do not enable public networking until the administrator password is rotated and external access has been tested.
 
 ### Accounts and roles
 
@@ -41,7 +66,7 @@ $env:InitialAdmin__Email = "admin@example.com"
 $env:InitialAdmin__Password = "Use-a-strong-password"
 ```
 
-The password is stored as an Identity hash in the database. Keep real credentials out of source control.
+The password is stored as an ASP.NET Identity hash in MongoDB. Keep real credentials out of source control.
 
 ### Google sign-in
 
@@ -53,23 +78,6 @@ $env:Authentication__Google__ClientSecret = "your-google-client-secret"
 ```
 
 For the HTTP development profile, add `http://localhost:5133/signin-google` as an authorized redirect URI for the Google OAuth web client. Do not commit the client secret.
-
-### Email verification codes
-
-Password sign-in, Google sign-in, and new account registration all require a six-digit email code before a RESQNET session is created. Codes expire after five minutes, allow up to five attempts, and can be requested once per minute. Configure a real SMTP account before users try to authenticate:
-
-```powershell
-$env:Email__Smtp__Host = "smtp.example.com"
-$env:Email__Smtp__Port = "587"
-$env:Email__Smtp__Security = "StartTls"
-$env:Email__Smtp__Username = "smtp-user"
-$env:Email__Smtp__Password = "smtp-password"
-$env:Email__Smtp__From = "no-reply@example.com"
-```
-
-`Email__Smtp__Security` accepts MailKit `SecureSocketOptions` values such as `StartTls` (the default), `SslOnConnect`, or `StartTlsWhenAvailable`. Omit username and password only when the SMTP server does not require authentication. If SMTP is missing or unavailable, sign-in fails closed and the application logs the delivery error; it never skips verification. Store SMTP credentials in environment variables or a secret manager, not in source control.
-
-For multi-instance production deployments, persist and share ASP.NET Core Data Protection keys across instances so verification challenges remain readable for their five-minute lifetime.
 
 Disaster alerts are persisted in SQL Server and published to connected clients through the `/hubs/rescue` SignalR hub.
 

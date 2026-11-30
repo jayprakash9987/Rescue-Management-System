@@ -1,20 +1,24 @@
 using DisasterRescueSystem.Data;
+using DisasterRescueSystem.Hubs;
 using DisasterRescueSystem.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Rendering;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 
 namespace DisasterRescueSystem.Controllers;
 
-[Authorize(Roles = "SuperAdmin,RescueAgency")]
+[Authorize]
 public class ResourceController : Controller
 {
     private readonly ApplicationDbContext _db;
-    public ResourceController(ApplicationDbContext db) => _db = db;
+    private readonly IHubContext<RescueHub> _hub;
+    public ResourceController(ApplicationDbContext db, IHubContext<RescueHub> hub) { _db = db; _hub = hub; }
 
-    public async Task<IActionResult> Index() => View(await _db.Resources.Include(x => x.Agency).Include(x => x.Category).ToListAsync());
+    public async Task<IActionResult> Index() => View(await _db.Resources.AsNoTracking().Include(x => x.Agency).Include(x => x.Category).ToListAsync());
 
+    [Authorize(Roles = "SuperAdmin,RescueAgency")]
     [HttpGet]
     public async Task<IActionResult> Create()
     {
@@ -23,6 +27,7 @@ public class ResourceController : Controller
         return View(new Resource());
     }
 
+    [Authorize(Roles = "SuperAdmin,RescueAgency")]
     [HttpPost]
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Create(Resource resource)
@@ -30,10 +35,12 @@ public class ResourceController : Controller
         if (!ModelState.IsValid) return await Create();
         _db.Resources.Add(resource);
         await _db.SaveChangesAsync();
+        await _hub.Clients.All.SendAsync("AnalyticsChanged");
         TempData["Success"] = "Resource inventory updated.";
         return RedirectToAction(nameof(Index));
     }
 
+    [Authorize(Roles = "SuperAdmin,RescueAgency")]
     [HttpPost]
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Delete(int id)
@@ -42,6 +49,7 @@ public class ResourceController : Controller
         if (resource is null) return NotFound();
         _db.Resources.Remove(resource);
         await _db.SaveChangesAsync();
+        await _hub.Clients.All.SendAsync("AnalyticsChanged");
         return RedirectToAction(nameof(Index));
     }
 }

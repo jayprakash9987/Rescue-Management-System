@@ -17,7 +17,7 @@ namespace DisasterRescueSystem.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.0")
+                .HasAnnotation("ProductVersion", "10.0.2")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -65,6 +65,9 @@ namespace DisasterRescueSystem.Migrations
                         .HasMaxLength(150)
                         .HasColumnType("nvarchar(150)");
 
+                    b.Property<DateTime?>("RegisteredAtUtc")
+                        .HasColumnType("datetime2");
+
                     b.Property<string>("RegistrationCertificatePath")
                         .HasColumnType("nvarchar(max)");
 
@@ -81,6 +84,8 @@ namespace DisasterRescueSystem.Migrations
                         .HasColumnType("int");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("RegisteredAtUtc");
 
                     b.HasIndex("RegistrationNumber")
                         .IsUnique();
@@ -233,6 +238,8 @@ namespace DisasterRescueSystem.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("DateTime");
+
                     b.ToTable("DisasterAlerts");
                 });
 
@@ -378,6 +385,9 @@ namespace DisasterRescueSystem.Migrations
                     b.Property<DateTime>("AssignmentDate")
                         .HasColumnType("datetime2");
 
+                    b.Property<DateTime?>("CompletedAtUtc")
+                        .HasColumnType("datetime2");
+
                     b.Property<string>("Description")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
@@ -398,8 +408,14 @@ namespace DisasterRescueSystem.Migrations
                     b.Property<int>("Priority")
                         .HasColumnType("int");
 
+                    b.Property<DateTime?>("StartedAtUtc")
+                        .HasColumnType("datetime2");
+
                     b.Property<int>("Status")
                         .HasColumnType("int");
+
+                    b.Property<DateTime?>("StatusUpdatedAtUtc")
+                        .HasColumnType("datetime2");
 
                     b.Property<string>("Title")
                         .IsRequired()
@@ -407,7 +423,13 @@ namespace DisasterRescueSystem.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("AssignmentDate");
+
+                    b.HasIndex("CompletedAtUtc");
+
                     b.HasIndex("DisasterAlertId");
+
+                    b.HasIndex("StartedAtUtc");
 
                     b.ToTable("RescueMissions");
                 });
@@ -446,6 +468,9 @@ namespace DisasterRescueSystem.Migrations
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
                     b.Property<int>("AgencyId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("AllocatedQuantity")
                         .HasColumnType("int");
 
                     b.Property<int>("AvailableQuantity")

@@ -1,7 +1,90 @@
 @model IEnumerable<DisasterRescueSystem.Services.NearbyAgency>
-@{ var alert=(DisasterRescueSystem.Models.DisasterAlert)ViewBag.Alert; ViewData["Title"]="Nearby Agencies"; }
-<div class="page-heading"><div><small>NEARBY IDENTIFICATION</small><h1>Recommended Agencies</h1></div></div>
-<div class="panel p-3"><h5>@alert.Title · @alert.Location</h5>
-@foreach(var agency in Model){<div class="agency-nearby"><div><strong>@agency.Name</strong><small>@agency.Category · @agency.Status · @agency.Contact</small></div><div class="text-end"><strong>@agency.DistanceKm.ToString("0.0") km</strong><small>@agency.AvailableResources resources</small></div></div>}
-@if(!Model.Any()) {<p class="text-muted mt-3">No approved agencies found within the selected radius.</p>}
+@using System.Text.Json
+@{
+    var alert = (DisasterRescueSystem.Models.DisasterAlert)ViewBag.Alert;
+    var agencies = Model.ToList();
+    var alertAddress = $"{alert.Location}, {alert.District}, {alert.State}";
+    var radiusKm = (double)ViewBag.RadiusKm;
+    var mapData = new
+    {
+        alert = new { title = alert.Title, address = alertAddress, latitude = alert.Latitude, longitude = alert.Longitude },
+        agencies = agencies.Select(agency => new
+        {
+            title = agency.Name,
+            address = $"{agency.Address}, {agency.District}, {agency.State}",
+            detail = $"{agency.Category} · {agency.Status}",
+            latitude = agency.Latitude,
+            longitude = agency.Longitude,
+            distanceKm = agency.DistanceKm,
+            profileUrl = Url.Action("Details", "Agency", new { id = agency.AgencyId })
+        }).ToList()
+    };
+    ViewData["Title"] = "Nearby Agencies";
+}
+<div class="page-heading">
+    <div><small>NEARBY IDENTIFICATION</small><h1>Agencies near this alert</h1><p>@alertAddress</p></div>
+    <a class="btn btn-outline-secondary" asp-action="Index"><i data-lucide="arrow-left" class="me-1"></i>All alerts</a>
 </div>
+<section class="panel mb-3">
+    <div class="panel-header"><h2>Incident and agency locations</h2><span class="text-muted small">@agencies.Count agencies within @radiusKm.ToString("0.#") km</span></div>
+    <div id="nearby-map" class="alert-map" role="application" aria-label="Map showing the alert and nearby agencies"></div>
+    <div class="map-legend"><span><i class="map-legend-alert"></i>Emergency alert</span><span><i class="map-legend-agency"></i>Registered agency</span><span>Lines show distance from the alert</span></div>
+</section>
+<section class="panel">
+    <div class="panel-header"><h2>Agencies by distance and availability</h2><span class="text-muted small">@agencies.Count approved agencies</span></div>
+    <div class="p-3">
+        @foreach (var agency in agencies)
+        {
+            <article class="agency-nearby">
+                <div>
+                    <strong><a asp-controller="Agency" asp-action="Details" asp-route-id="@agency.AgencyId">@agency.Name</a></strong>
+                    <small>@agency.Category · @agency.Status · @agency.Contact</small>
+                    <small>@agency.Address, @agency.District, @agency.State</small>
+                    <small>Coordinates: @agency.Latitude.ToString("F5"), @agency.Longitude.ToString("F5") · @agency.AvailableResources available resources</small>
+                </div>
+                <div class="text-end"><strong>@agency.DistanceKm.ToString("0.0") km</strong><small>from this alert</small></div>
+            </article>
+        }
+        @if (agencies.Count == 0)
+        {
+            <p class="text-muted mt-2 mb-0">No approved agencies with valid coordinates were found within @radiusKm.ToString("0.#") km of this alert.</p>
+        }
+    </div>
+</section>
+@section Scripts {
+<script>
+const mapData=@Html.Raw(JsonSerializer.Serialize(mapData));
+const map=L.map('nearby-map').setView([20.5937,78.9629],5);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap contributors'}).addTo(map);
+const bounds=[];
+const validPoint=point=>Number.isFinite(point.latitude)&&Number.isFinite(point.longitude)&&point.latitude>=-90&&point.latitude<=90&&point.longitude>=-180&&point.longitude<=180&&(point.latitude!==0||point.longitude!==0);
+const addPopupLines=(popup,lines)=>{
+    lines.forEach((text,index)=>{
+        const element=document.createElement(index===0?'strong':'div');
+        element.textContent=text;
+        popup.appendChild(element);
+    });
+    return popup;
+};
+if(validPoint(mapData.alert)){
+    const position=[mapData.alert.latitude,mapData.alert.longitude];
+    bounds.push(position);
+    L.circleMarker(position,{radius:10,color:'#fff',fillColor:'#e63946',fillOpacity:1,weight:2})
+        .bindPopup(addPopupLines(document.createElement('div'),[mapData.alert.title,mapData.alert.address,'Emergency alert']))
+        .addTo(map);
+}
+for(const agency of mapData.agencies){
+    if(!validPoint(agency)) continue;
+    const position=[agency.latitude,agency.longitude];
+    bounds.push(position);
+    L.circleMarker(position,{radius:8,color:'#fff',fillColor:'#2563eb',fillOpacity:1,weight:2})
+        .bindPopup(addPopupLines(document.createElement('div'),[agency.title,agency.address,`${agency.distanceKm.toFixed(1)} km from alert`]))
+        .addTo(map);
+    if(validPoint(mapData.alert)){
+        L.polyline([[mapData.alert.latitude,mapData.alert.longitude],position],{color:'#64748b',weight:2,dashArray:'5 6',opacity:.8}).addTo(map);
+    }
+}
+if(bounds.length===1) map.setView(bounds[0],12);
+else if(bounds.length>1) map.fitBounds(bounds,{padding:[28,28]});
+</script>
+}

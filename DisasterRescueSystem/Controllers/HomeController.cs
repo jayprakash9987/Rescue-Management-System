@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Data.Common;
 using DisasterRescueSystem.Data;
 using DisasterRescueSystem.Models;
 using Microsoft.AspNetCore.Mvc;
@@ -9,7 +10,8 @@ namespace DisasterRescueSystem.Controllers;
 public class HomeController : Controller
 {
     private readonly ApplicationDbContext _db;
-    public HomeController(ApplicationDbContext db) => _db = db;
+    private readonly ILogger<HomeController> _logger;
+    public HomeController(ApplicationDbContext db, ILogger<HomeController> logger) { _db = db; _logger = logger; }
 
     public async Task<IActionResult> Index()
     {
@@ -26,11 +28,29 @@ public class HomeController : Controller
         ViewBag.AvailableResources = await _db.Resources.SumAsync(x => (int?)x.AvailableQuantity) ?? 0;
         ViewBag.RecentAlerts = await _db.DisasterAlerts.OrderByDescending(x => x.DateTime).Take(5).ToListAsync();
         ViewBag.RecentMissions = await _db.RescueMissions.OrderByDescending(x => x.AssignmentDate).Take(5).ToListAsync();
-        ViewBag.Agencies = await _db.Agencies.OrderBy(x => x.Name).Take(20).ToListAsync();
+        ViewBag.Agencies = await _db.Agencies
+            .AsNoTracking()
+            .Include(x => x.Locations)
+            .OrderBy(x => x.Name)
+            .ToListAsync();
         return View();
     }
 
-    public IActionResult Privacy() => View();
+    public IActionResult Privacy() => RedirectToAction(nameof(Reports));
+
+    public async Task<IActionResult> Reports()
+    {
+        try
+        {
+            ViewBag.ActiveAlerts = await _db.DisasterAlerts.CountAsync(x => x.IsActive);
+        }
+        catch (DbException ex)
+        {
+            _logger.LogWarning(ex, "SQL Server was unavailable while rendering reports navigation.");
+            ViewBag.ActiveAlerts = 0;
+        }
+        return View("Privacy");
+    }
     [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
     public IActionResult Error() => View(new ErrorViewModel { RequestId = Activity.Current?.Id ?? HttpContext.TraceIdentifier });
 }

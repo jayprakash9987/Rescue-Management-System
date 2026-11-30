@@ -1,24 +1,43 @@
 @{
-    ViewData["Title"] = "Login";
+    Layout = "_AuthLayout";
+    ViewData["Title"] = "Sign in";
 }
-<div class="panel p-4 mx-auto" style="max-width:420px;margin-top:80px">
-    <h3>RESQNET Secure Login</h3>
-    <p class="text-muted">After signing in, enter the verification code sent to your email.</p>
-    <form asp-action="Login" method="post">
-        <input type="hidden" name="returnUrl" value="@ViewBag.ReturnUrl" />
-        <div asp-validation-summary="ModelOnly" class="text-danger"></div>
-        <label class="form-label mt-3" for="email">Email</label>
-        <input id="email" name="email" type="email" class="form-control" autocomplete="username" required />
-        <label class="form-label mt-3" for="password">Password</label>
-        <input id="password" name="password" type="password" class="form-control" autocomplete="current-password" required />
-        <button class="btn btn-danger w-100 mt-4" type="submit">Sign In</button>
-    </form>
-
-    <div class="text-center text-muted my-3">or</div>
-    <a class="btn btn-outline-dark w-100" asp-action="GoogleLogin" asp-route-returnUrl="@ViewBag.ReturnUrl">Continue with Google</a>
-    @if (ViewBag.GoogleConfigured != true)
-    {
-        <p class="text-muted text-center mt-2 mb-0">Google sign-in requires OAuth client configuration.</p>
-    }
-    <p class="text-center mt-3 mb-0">New to RESQNET? <a asp-action="Register" asp-route-returnUrl="@ViewBag.ReturnUrl">Create an account</a></p>
+<div class="auth-heading">
+    <span class="auth-eyebrow">WELCOME BACK</span>
+    <h1>Sign in to your account</h1>
+    <p>Access your emergency response coordination workspace.</p>
 </div>
+<form asp-action="Login" method="post" class="auth-form">
+    <input type="hidden" name="returnUrl" value="@ViewBag.ReturnUrl" />
+    <div asp-validation-summary="ModelOnly" class="auth-validation" role="alert"></div>
+    <div class="mb-3">
+        <label class="form-label" for="email">Email address</label>
+        <input id="email" name="email" type="email" class="form-control auth-input" autocomplete="username" inputmode="email" required />
+    </div>
+    <div class="mb-3">
+        <label class="form-label" for="password">Password</label>
+        <input id="password" name="password" type="password" class="form-control auth-input" autocomplete="current-password" required />
+    </div>
+    <div class="auth-form-row">
+        <label class="form-check">
+            <input class="form-check-input" id="rememberMe" name="rememberMe" type="checkbox" value="true" />
+            <span class="form-check-label">Keep me signed in</span>
+        </label>
+    </div>
+    <button class="btn btn-danger auth-submit" type="submit">Sign in</button>
+</form>
+
+@if (ViewBag.GoogleConfigured == true)
+{
+    <div class="auth-divider"><span>or</span></div>
+    <a class="btn btn-outline-secondary auth-google" asp-action="GoogleLogin" asp-route-returnUrl="@ViewBag.ReturnUrl">Continue with Google</a>
+}
+else
+{
+    <p class="auth-config-note">Google sign-in is unavailable until OAuth is configured.</p>
+}
+<p class="auth-footer">New to the Disaster Rescue System? <a asp-action="Register" asp-route-returnUrl="@ViewBag.ReturnUrl">Create an account</a></p>
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+}

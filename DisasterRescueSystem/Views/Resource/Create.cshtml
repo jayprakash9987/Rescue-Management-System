@@ -6,5 +6,6 @@
 <div class="col-md-6"><label class="form-label">Category</label><select asp-for="ResourceCategoryId" asp-items="ViewBag.CategoryId" class="form-select"></select></div>
 <div class="col-md-4"><label class="form-label">Resource Name</label><input asp-for="Name" class="form-control" required /></div>
 <div class="col-md-4"><label class="form-label">Available Quantity</label><input asp-for="AvailableQuantity" type="number" min="0" class="form-control" /></div>
+<div class="col-md-4"><label class="form-label">Allocated Quantity</label><input asp-for="AllocatedQuantity" type="number" min="0" class="form-control" /></div>
 <div class="col-md-4"><label class="form-label">Deployed Quantity</label><input asp-for="DeployedQuantity" type="number" min="0" class="form-control" /></div>
 </div><button class="btn btn-primary mt-3">Save Resource</button></form></div>

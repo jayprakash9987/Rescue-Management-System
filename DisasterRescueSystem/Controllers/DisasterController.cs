@@ -17,7 +17,7 @@ public class DisasterController : Controller
     public DisasterController(ApplicationDbContext db, INearbyAgencyService nearby, IHubContext<RescueHub> hub)
     { _db = db; _nearby = nearby; _hub = hub; }
 
-    public async Task<IActionResult> Index() => View(await _db.DisasterAlerts.OrderByDescending(x => x.DateTime).ToListAsync());
+    public async Task<IActionResult> Index() => View(await _db.DisasterAlerts.AsNoTracking().OrderByDescending(x => x.DateTime).ToListAsync());
 
     [Authorize(Roles = "SuperAdmin,EmergencyAuthority,RescueAgency,RescueTeam")]
     [HttpGet] public IActionResult Create() => View(new DisasterAlert());
@@ -33,6 +33,7 @@ public class DisasterController : Controller
         _db.DisasterAlerts.Add(alert);
         await _db.SaveChangesAsync();
         await _hub.Clients.All.SendAsync("NewDisasterAlert", alert);
+        await _hub.Clients.All.SendAsync("AnalyticsChanged");
         TempData["Success"] = "Disaster alert created and agencies notified.";
         return RedirectToAction(nameof(Index));
     }
@@ -42,6 +43,7 @@ public class DisasterController : Controller
         var alert = await _db.DisasterAlerts.FindAsync(id);
         if (alert is null) return NotFound();
         ViewBag.Alert = alert;
+        ViewBag.RadiusKm = radius;
         var agencies = await _nearby.FindNearbyAsync(alert.Latitude, alert.Longitude, radius);
         return View(agencies);
     }

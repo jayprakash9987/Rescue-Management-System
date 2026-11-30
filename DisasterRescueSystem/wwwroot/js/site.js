@@ -51,6 +51,7 @@
 
     const search = document.getElementById('globalSearch');
     search?.addEventListener('keydown', event => {
+        if (search.dataset.dashboardAgencySearch === 'true') return;
         if (event.key === 'Enter' && search.value.trim()) {
             const query = encodeURIComponent(search.value.trim());
             window.location.href = `/Agency/Index?search=${query}`;

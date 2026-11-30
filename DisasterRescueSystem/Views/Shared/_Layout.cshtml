@@ -1,4 +1,6 @@
 @{
+    var isDashboard = ViewContext.RouteData.Values["controller"]?.ToString() == "Home"
+        && ViewContext.RouteData.Values["action"]?.ToString() == "Index";
     var currentRole = User.IsInRole("SuperAdmin") ? "Super Administrator"
         : User.IsInRole("EmergencyAuthority") ? "Emergency Authority"
         : User.IsInRole("RescueAgency") ? "Rescue Agency"
@@ -18,6 +20,8 @@
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/maps.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/dashboard-search.css" asp-append-version="true" />
 </head>
 <body>
     <div class="mobile-backdrop" data-sidebar-toggle></div>
@@ -29,7 +33,7 @@
             <span class="nav-label">Command Center</span>
             <a class="@(ViewContext.RouteData.Values["controller"]?.ToString() == "Home" ? "active" : "")" asp-controller="Home" asp-action="Index"><i data-lucide="layout-dashboard"></i><span>Dashboard</span></a>
             <span class="nav-label">Agency Management</span>
-            <a class="@(ViewContext.RouteData.Values["controller"]?.ToString() == "Agency" && ViewContext.RouteData.Values["action"]?.ToString() == "Index" ? "active" : "")" asp-controller="Agency" asp-action="Index"><i data-lucide="building-2"></i><span>Registered Agencies</span></a>
+            <a class="@(ViewContext.RouteData.Values["controller"]?.ToString() == "Agency" && (ViewContext.RouteData.Values["action"]?.ToString() == "Index" || ViewContext.RouteData.Values["action"]?.ToString() == "Details") ? "active" : "")" asp-controller="Agency" asp-action="Index"><i data-lucide="building-2"></i><span>Registered Agencies</span></a>
             <a asp-controller="Agency" asp-action="Register"><i data-lucide="file-plus-2"></i><span>Agency Registration</span></a>
             <span class="nav-label">Emergency Operations</span>
             <a class="@(ViewContext.RouteData.Values["controller"]?.ToString() == "Disaster" ? "active" : "")" asp-controller="Disaster" asp-action="Index"><i data-lucide="siren"></i><span>Emergency Alerts</span><b class="nav-badge">@((ViewBag.ActiveAlerts as int?) ?? 0)</b></a>
@@ -37,7 +41,7 @@
             <a class="@(ViewContext.RouteData.Values["controller"]?.ToString() == "Resource" ? "active" : "")" asp-controller="Resource" asp-action="Index"><i data-lucide="package-check"></i><span>Resource Management</span></a>
             <a href="@Url.Action("Index", "Home")#map"><i data-lucide="map"></i><span>Live Rescue Map</span></a>
             <span class="nav-label">Analytics</span>
-            <a asp-controller="Home" asp-action="Privacy"><i data-lucide="bar-chart-3"></i><span>Reports &amp; Analytics</span></a>
+            <a class="@(ViewContext.RouteData.Values["controller"]?.ToString() == "Home" && ViewContext.RouteData.Values["action"]?.ToString() == "Reports" ? "active" : "")" asp-controller="Home" asp-action="Reports"><i data-lucide="bar-chart-3"></i><span>Reports &amp; Analytics</span></a>
         </nav>
         <div class="sidebar-user">
             @if (User.Identity?.IsAuthenticated == true)
@@ -55,7 +59,13 @@
     <main>
         <header class="topbar">
             <button class="menu-toggle" type="button" data-sidebar-toggle aria-label="Toggle navigation" aria-expanded="true"><i data-lucide="menu"></i></button>
-            <label class="global-search"><i data-lucide="search"></i><input id="globalSearch" placeholder="Search agencies, missions, alerts..." autocomplete="off" /></label>
+            <div class="global-search-container">
+                <label class="global-search"><i data-lucide="search"></i><input id="globalSearch" placeholder="Search registered agencies..." autocomplete="off" aria-label="Search registered agencies" data-dashboard-agency-search="@isDashboard.ToString().ToLowerInvariant()" /></label>
+                @if (isDashboard)
+                {
+                    <div id="dashboardAgencySearchResults" class="global-search-results" role="listbox" aria-label="Agency search results" hidden></div>
+                }
+            </div>
             <div class="topbar-actions"><div class="topbar-profile"><span class="avatar avatar-sm">@(User.Identity?.IsAuthenticated == true ? User.Identity.Name?[0].ToString().ToUpperInvariant() : "G")</span><span class="profile-name">@(User.Identity?.IsAuthenticated == true ? User.Identity.Name : "Guest")<small>@currentRole</small></span><i data-lucide="chevron-down"></i></div></div>
         </header>
         <div class="content">

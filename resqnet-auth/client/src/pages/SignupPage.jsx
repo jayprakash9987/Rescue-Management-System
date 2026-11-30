@@ -1,12 +1,11 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import GoogleButton from '../components/GoogleButton';
 import { AuthLayout } from './LoginPage';
 import { dashboardPath } from '../utils/routes';
 
 export default function SignupPage() {
-  const { register, googleLogin } = useAuth();
+  const { register } = useAuth();
   const navigate = useNavigate();
   const [form, setForm] = useState({ fullName: '', email: '', password: '', confirmPassword: '', role: 'candidate', termsAccepted: false });
   const [error, setError] = useState('');
@@ -28,18 +27,7 @@ export default function SignupPage() {
       setBusy(false);
     }
   };
-  const google = async credential => {
-    setError('');
-    if (!form.termsAccepted) return setError('Accept the terms to continue.');
-    setBusy(true);
-    try {
-      finishSignup(await googleLogin({ credential, role: form.role, termsAccepted: form.termsAccepted }));
-    } catch (err) {
-      setError(err.response?.data?.message || 'Google sign-up failed.');
-    } finally {
-      setBusy(false);
-    }
-  };
+
 
   return <AuthLayout eyebrow="GET STARTED" title="Create your RESQNET account" subtitle="Choose your path and let intelligent matching do the busywork.">
     <form onSubmit={submit} className="auth-form">
@@ -54,8 +42,6 @@ export default function SignupPage() {
       <label className="check terms"><input type="checkbox" checked={form.termsAccepted} onChange={e => update('termsAccepted', e.target.checked)} /> I agree to the Terms of Service and Privacy Policy.</label>
       {error && <div className="form-error" role="alert">{error}</div>}
       <button className="primary-button" disabled={busy}>{busy ? 'Creating account…' : 'Create account'}</button>
-      <div className="divider"><span>or sign up with</span></div>
-      <GoogleButton onSuccess={r => google(r.credential)} onError={() => setError('Google sign-up was cancelled.')} />
       <p className="auth-footer">Already have an account? <Link to="/login">Sign in</Link></p>
     </form>
   </AuthLayout>;

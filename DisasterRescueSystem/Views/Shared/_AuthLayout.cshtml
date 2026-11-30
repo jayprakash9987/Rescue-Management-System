@@ -1,0 +1,41 @@
+@{
+    Layout = null;
+    var title = ViewData["Title"] as string ?? "Account";
+}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>@title - Disaster Rescue System</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="~/lib/bootstrap/dist/css/bootstrap.min.css" />
+    <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
+</head>
+<body class="auth-page">
+    <div class="auth-layout">
+        <aside class="auth-intro">
+            <a class="auth-brand" asp-controller="Home" asp-action="Index">
+                <span class="auth-brand-mark">DR</span>
+                <span><strong>DISASTER RESCUE</strong><small>Emergency Coordination</small></span>
+            </a>
+            <div class="auth-intro-copy">
+                <span class="auth-eyebrow">READY WHEN IT MATTERS</span>
+                <h2>Coordinate help.<br />Protect lives.</h2>
+                <p>Connect with emergency response teams and coordinate critical rescue operations from one place.</p>
+            </div>
+            <p class="auth-intro-footer">Secure access for emergency response teams.</p>
+        </aside>
+        <main class="auth-main">
+            <section class="auth-card">
+                @RenderBody()
+            </section>
+        </main>
+    </div>
+    <script src="~/lib/jquery/dist/jquery.min.js"></script>
+    <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
+    @await RenderSectionAsync("Scripts", required: false)
+</body>
+</html>
