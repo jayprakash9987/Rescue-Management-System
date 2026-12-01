@@ -1,10 +1,9 @@
 using System.Security.Cryptography;
 using System.Text;
-using System.Data;
-using DisasterRescueSystem.Data;
 using DisasterRescueSystem.Models;
 using Microsoft.AspNetCore.DataProtection;
-using Microsoft.EntityFrameworkCore;
+using MongoDB.Bson;
+using MongoDB.Driver;
 
 namespace DisasterRescueSystem.Services;
 
@@ -26,16 +25,16 @@ public sealed class EmailOtpService
     private static readonly TimeSpan SendCooldown = TimeSpan.FromSeconds(60);
     private const int MaximumAttempts = 5;
 
-    private readonly ApplicationDbContext _db;
+    private readonly MongoOperationalStore _mongo;
     private readonly IDataProtector _protector;
     private readonly IEmailSender _emailSender;
 
     public EmailOtpService(
-        ApplicationDbContext db,
+        MongoOperationalStore mongo,
         IDataProtectionProvider dataProtectionProvider,
         IEmailSender emailSender)
     {
-        _db = db;
+        _mongo = mongo;
         _protector = dataProtectionProvider.CreateProtector("RESQNET.EmailOtp.v1");
         _emailSender = emailSender;
     }
@@ -46,24 +45,38 @@ public sealed class EmailOtpService
             throw new EmailDeliveryException("The account does not have a valid email address.");
 
         var now = DateTime.UtcNow;
-        await using var transaction = await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
-        var lastSentAt = await _db.EmailOtpChallenges
-            .Where(challenge => challenge.UserId == user.Id)
-            .OrderByDescending(challenge => challenge.CreatedAtUtc)
-            .Select(challenge => (DateTime?)challenge.CreatedAtUtc)
+        var lastSentChallenge = await _mongo.EmailOtpChallenges
+            .Find(challenge => challenge.UserId == user.Id)
+            .SortByDescending(challenge => challenge.CreatedAtUtc)
             .FirstOrDefaultAsync();
+        var lastSentAt = lastSentChallenge?.CreatedAtUtc;
 
         if (lastSentAt is DateTime sentAt && sentAt > now.Subtract(SendCooldown))
             throw new OtpRequestTooSoonException();
 
-        await _db.EmailOtpChallenges
-            .Where(challenge => challenge.ExpiresAtUtc < now.AddDays(-1))
-            .ExecuteDeleteAsync();
+        var sendLocks = _mongo.Database.GetCollection<BsonDocument>("EmailOtpSendLocks");
+        var lockFilter = Builders<BsonDocument>.Filter.Eq("_id", user.Id)
+            & (Builders<BsonDocument>.Filter.Exists("lastSentAtUtc", false)
+                | Builders<BsonDocument>.Filter.Lte("lastSentAtUtc", now.Subtract(SendCooldown)));
+        try
+        {
+            var sendLock = await sendLocks.FindOneAndUpdateAsync(
+                lockFilter,
+                Builders<BsonDocument>.Update.Set("lastSentAtUtc", now),
+                new FindOneAndUpdateOptions<BsonDocument> { IsUpsert = true, ReturnDocument = ReturnDocument.After });
+            if (sendLock is null)
+                throw new OtpRequestTooSoonException();
+        }
+        catch (MongoWriteException ex) when (ex.WriteError?.Code == 11000)
+        {
+            throw new OtpRequestTooSoonException();
+        }
 
-        await _db.EmailOtpChallenges
-            .Where(challenge => challenge.UserId == user.Id && challenge.ConsumedAtUtc == null)
-            .ExecuteUpdateAsync(update => update
-                .SetProperty(challenge => challenge.ConsumedAtUtc, now));
+        await _mongo.EmailOtpChallenges.DeleteManyAsync(challenge => challenge.ExpiresAtUtc < now.AddDays(-1));
+
+        await _mongo.EmailOtpChallenges.UpdateManyAsync(
+            challenge => challenge.UserId == user.Id && challenge.ConsumedAtUtc == null,
+            Builders<EmailOtpChallenge>.Update.Set(challenge => challenge.ConsumedAtUtc, now));
 
         var code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6");
         var challenge = new EmailOtpChallenge
@@ -75,9 +88,7 @@ public sealed class EmailOtpService
             ExpiresAtUtc = now.Add(CodeLifetime)
         };
 
-        _db.EmailOtpChallenges.Add(challenge);
-        await _db.SaveChangesAsync();
-        await transaction.CommitAsync();
+        await _mongo.EmailOtpChallenges.InsertOneAsync(challenge);
 
         try
         {
@@ -86,7 +97,9 @@ public sealed class EmailOtpService
         catch (EmailDeliveryException)
         {
             challenge.ConsumedAtUtc = DateTime.UtcNow;
-            await _db.SaveChangesAsync();
+            await _mongo.EmailOtpChallenges.UpdateOneAsync(
+                item => item.Id == challenge.Id,
+                Builders<EmailOtpChallenge>.Update.Set(item => item.ConsumedAtUtc, challenge.ConsumedAtUtc));
             throw;
         }
 
@@ -98,8 +111,8 @@ public sealed class EmailOtpService
         string userId,
         string submittedCode)
     {
-        var challenge = await _db.EmailOtpChallenges.SingleOrDefaultAsync(item =>
-            item.Id == challengeId && item.UserId == userId);
+        var challenge = await _mongo.EmailOtpChallenges.Find(item =>
+            item.Id == challengeId && item.UserId == userId).FirstOrDefaultAsync();
 
         if (challenge is null || challenge.ConsumedAtUtc is not null || challenge.ExpiresAtUtc <= DateTime.UtcNow)
             return EmailOtpVerificationResult.Expired;
@@ -120,29 +133,32 @@ public sealed class EmailOtpService
             return EmailOtpVerificationResult.Expired;
         }
 
-        try
+        var now = DateTime.UtcNow;
+        var updateFilter = Builders<EmailOtpChallenge>.Filter.Eq(item => item.Id, challengeId)
+            & Builders<EmailOtpChallenge>.Filter.Eq(item => item.UserId, userId)
+            & Builders<EmailOtpChallenge>.Filter.Eq(item => item.FailedAttempts, challenge.FailedAttempts)
+            & Builders<EmailOtpChallenge>.Filter.Eq(item => item.ConsumedAtUtc, null)
+            & Builders<EmailOtpChallenge>.Filter.Gt(item => item.ExpiresAtUtc, now);
+        UpdateDefinition<EmailOtpChallenge> update;
+        if (matches)
         {
-            if (matches)
-            {
-                challenge.ConsumedAtUtc = DateTime.UtcNow;
-                await _db.SaveChangesAsync();
-                return EmailOtpVerificationResult.Verified;
-            }
-
-            challenge.FailedAttempts++;
-            if (challenge.FailedAttempts >= MaximumAttempts)
-            {
-                challenge.ConsumedAtUtc = DateTime.UtcNow;
-                await _db.SaveChangesAsync();
-                return EmailOtpVerificationResult.AttemptsExceeded;
-            }
-
-            await _db.SaveChangesAsync();
-            return EmailOtpVerificationResult.Invalid;
+            update = Builders<EmailOtpChallenge>.Update.Set(item => item.ConsumedAtUtc, now);
         }
-        catch (DbUpdateConcurrencyException)
+        else
         {
+            var nextAttemptCount = challenge.FailedAttempts + 1;
+            var updates = Builders<EmailOtpChallenge>.Update.Inc(item => item.FailedAttempts, 1);
+            if (nextAttemptCount >= MaximumAttempts)
+                updates = updates.Set(item => item.ConsumedAtUtc, now);
+            update = updates;
+        }
+
+        var result = await _mongo.EmailOtpChallenges.UpdateOneAsync(updateFilter, update);
+        if (result.ModifiedCount == 0)
             return EmailOtpVerificationResult.Expired;
-        }
+        if (matches) return EmailOtpVerificationResult.Verified;
+        return challenge.FailedAttempts + 1 >= MaximumAttempts
+            ? EmailOtpVerificationResult.AttemptsExceeded
+            : EmailOtpVerificationResult.Invalid;
     }
 }

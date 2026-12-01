@@ -1,4 +1,3 @@
-@model DisasterRescueSystem.Models.RegisterViewModel
 @{
     Layout = "_AuthLayout";
     ViewData["Title"] = "Create account";
@@ -8,43 +7,34 @@
     <h1>Create your account</h1>
     <p>Register to coordinate resources and support emergency response.</p>
 </div>
-<form asp-action="Register" asp-route-returnUrl="@ViewBag.ReturnUrl" method="post" class="auth-form">
-    <div asp-validation-summary="ModelOnly" class="auth-validation" role="alert"></div>
-    <div class="mb-3">
-        <label asp-for="FullName" class="form-label"></label>
-        <input asp-for="FullName" class="form-control auth-input" autocomplete="name" autofocus />
-        <span asp-validation-for="FullName" class="auth-field-error"></span>
-    </div>
-    <div class="mb-3">
-        <label asp-for="Email" class="form-label"></label>
-        <input asp-for="Email" class="form-control auth-input" autocomplete="email" inputmode="email" />
-        <span asp-validation-for="Email" class="auth-field-error"></span>
-    </div>
-    <div class="mb-3">
-        <label asp-for="Password" class="form-label"></label>
-        <input asp-for="Password" class="form-control auth-input" autocomplete="new-password" />
-        <span asp-validation-for="Password" class="auth-field-error"></span>
-    </div>
-    <div class="mb-3">
-        <label asp-for="ConfirmPassword" class="form-label"></label>
-        <input asp-for="ConfirmPassword" class="form-control auth-input" autocomplete="new-password" />
-        <span asp-validation-for="ConfirmPassword" class="auth-field-error"></span>
-    </div>
-    <p class="auth-role-note">New accounts are registered as Rescue Team members.</p>
-    <button class="btn btn-danger auth-submit" type="submit">Create account</button>
-</form>
-
-@if (ViewBag.GoogleConfigured == true)
+<div asp-validation-summary="ModelOnly" class="auth-validation" role="alert"></div>
+@if (ViewBag.FirebaseConfigured == true)
 {
-    <div class="auth-divider"><span>or</span></div>
-    <a class="btn btn-outline-secondary auth-google" asp-action="GoogleLogin" asp-route-returnUrl="@ViewBag.ReturnUrl" asp-route-isRegister="true">Sign up with Google</a>
+    <p class="auth-role-note">New accounts are Rescue Team members. Use the same verified email as an existing account to retain its roles.</p>
+    <form id="firebaseAuthForm" class="auth-form" data-mode="register"
+          data-endpoint="@Url.Action("FirebaseLogin", "Account")" data-return-url="@ViewBag.ReturnUrl">
+        @Html.AntiForgeryToken()
+        <div class="mb-3">
+            <label class="form-label" for="firebaseFullName">Full name</label>
+            <input id="firebaseFullName" type="text" class="form-control auth-input" autocomplete="name" required />
+        </div>
+        <div class="mb-3">
+            <label class="form-label" for="firebaseEmail">Email address</label>
+            <input id="firebaseEmail" type="email" class="form-control auth-input" autocomplete="email" required />
+        </div>
+        <div class="mb-3">
+            <label class="form-label" for="firebasePassword">Password</label>
+            <input id="firebasePassword" type="password" class="form-control auth-input" autocomplete="new-password" minlength="6" required />
+        </div>
+        <button id="firebaseEmailSubmit" class="btn btn-danger auth-submit" type="submit">Create account</button>
+        <p id="firebaseAuthMessage" class="auth-config-note" role="status" aria-live="polite"></p>
+    </form>
+    <button id="firebaseGoogleSignIn" class="btn btn-outline-secondary auth-google" type="button">Sign up with Google</button>
+    <script id="firebaseWebConfig" type="application/json">@Html.Raw(ViewBag.FirebaseWebConfigJson)</script>
+    <script type="module" src="~/js/firebase-auth.js" asp-append-version="true"></script>
 }
 else
 {
-    <p class="auth-config-note">Google sign-up is unavailable until OAuth is configured.</p>
+    <p class="auth-config-note">Firebase sign-up is unavailable until the server service account is configured.</p>
 }
 <p class="auth-footer">Already have an account? <a asp-action="Login" asp-route-returnUrl="@ViewBag.ReturnUrl">Sign in</a></p>
-
-@section Scripts {
-    <partial name="_ValidationScriptsPartial" />
-}

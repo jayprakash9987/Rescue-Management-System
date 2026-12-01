@@ -7,36 +7,35 @@
     <h1>Sign in to your account</h1>
     <p>Access your emergency response coordination workspace.</p>
 </div>
-<form asp-action="Login" method="post" class="auth-form">
-    <input type="hidden" name="returnUrl" value="@ViewBag.ReturnUrl" />
-    <div asp-validation-summary="ModelOnly" class="auth-validation" role="alert"></div>
-    <div class="mb-3">
-        <label class="form-label" for="email">Email address</label>
-        <input id="email" name="email" type="email" class="form-control auth-input" autocomplete="username" inputmode="email" required />
-    </div>
-    <div class="mb-3">
-        <label class="form-label" for="password">Password</label>
-        <input id="password" name="password" type="password" class="form-control auth-input" autocomplete="current-password" required />
-    </div>
-    <div class="auth-form-row">
-        <label class="form-check">
-            <input class="form-check-input" id="rememberMe" name="rememberMe" type="checkbox" value="true" />
-            <span class="form-check-label">Keep me signed in</span>
-        </label>
-    </div>
-    <button class="btn btn-danger auth-submit" type="submit">Sign in</button>
-</form>
-
-@if (ViewBag.GoogleConfigured == true)
+<div asp-validation-summary="ModelOnly" class="auth-validation" role="alert"></div>
+@if (ViewBag.FirebaseConfigured == true)
 {
-    <div class="auth-divider"><span>or</span></div>
-    <a class="btn btn-outline-secondary auth-google" asp-action="GoogleLogin" asp-route-returnUrl="@ViewBag.ReturnUrl">Continue with Google</a>
+    <form id="firebaseAuthForm" class="auth-form" data-mode="login"
+          data-endpoint="@Url.Action("FirebaseLogin", "Account")" data-return-url="@ViewBag.ReturnUrl">
+        @Html.AntiForgeryToken()
+        <div class="mb-3">
+            <label class="form-label" for="firebaseEmail">Email address</label>
+            <input id="firebaseEmail" type="email" class="form-control auth-input" autocomplete="username" required />
+        </div>
+        <div class="mb-3">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <label class="form-label mb-0" for="firebasePassword">Password</label>
+                <button id="firebaseForgotPassword" class="btn btn-link p-0" type="button">Forgot password?</button>
+            </div>
+            <input id="firebasePassword" type="password" class="form-control auth-input" autocomplete="current-password" required />
+        </div>
+        <button id="firebaseEmailSubmit" class="btn btn-danger auth-submit" type="submit">Sign in</button>
+        <p id="firebaseAuthMessage" class="auth-config-note" role="status" aria-live="polite"></p>
+    </form>
+    <button id="firebaseGoogleSignIn" class="btn btn-outline-secondary auth-google" type="button">Continue with Google</button>
+    <script id="firebaseWebConfig" type="application/json">@Html.Raw(ViewBag.FirebaseWebConfigJson)</script>
+    <script type="module" src="~/js/firebase-auth.js" asp-append-version="true"></script>
 }
 else
 {
-    <p class="auth-config-note">Google sign-in is unavailable until OAuth is configured.</p>
+    <p class="auth-config-note">Firebase sign-in is unavailable until the server service account is configured.</p>
 }
-<p class="auth-footer">New to the Disaster Rescue System? <a asp-action="Register" asp-route-returnUrl="@ViewBag.ReturnUrl">Create an account</a></p>
+<p class="auth-footer">New to the Disaster Rescue System? <a asp-action="Register" asp-route-returnUrl="@ViewBag.ReturnUrl">Create a Firebase account</a></p>
 
 @section Scripts {
     <partial name="_ValidationScriptsPartial" />

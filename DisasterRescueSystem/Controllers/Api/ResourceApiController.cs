@@ -1,10 +1,10 @@
-using DisasterRescueSystem.Data;
 using DisasterRescueSystem.Hubs;
 using DisasterRescueSystem.Models;
+using DisasterRescueSystem.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
-using Microsoft.EntityFrameworkCore;
+using MongoDB.Driver;
 
 namespace DisasterRescueSystem.Controllers.Api;
 [ApiController]
@@ -12,20 +12,19 @@ namespace DisasterRescueSystem.Controllers.Api;
 [Authorize]
 public class ResourceApiController : ControllerBase
 {
-    private readonly ApplicationDbContext _db;
+    private readonly MongoOperationalStore _mongo;
     private readonly IHubContext<RescueHub> _hub;
-    public ResourceApiController(ApplicationDbContext db, IHubContext<RescueHub> hub) { _db = db; _hub = hub; }
-    [HttpGet] public async Task<IActionResult> GetAll() => Ok(await _db.Resources.AsNoTracking().Include(x => x.Category).Include(x => x.Agency).ToListAsync());
+    public ResourceApiController(MongoOperationalStore mongo, IHubContext<RescueHub> hub) { _mongo = mongo; _hub = hub; }
+    [HttpGet] public async Task<IActionResult> GetAll() => Ok(await _mongo.GetResourcesWithRelationsAsync());
     [HttpGet("{id:int}")]
-    public async Task<IActionResult> Get(int id) => await _db.Resources.FindAsync(id) is { } resource ? Ok(resource) : NotFound();
+    public async Task<IActionResult> Get(int id) => await _mongo.Resources.Find(x => x.Id == id).FirstOrDefaultAsync() is { } resource ? Ok(resource) : NotFound();
     [Authorize(Roles = "SuperAdmin,RescueAgency")]
     [HttpPost]
     public async Task<IActionResult> Create(Resource resource)
     {
         if (!ModelState.IsValid) return ValidationProblem(ModelState);
         resource.Id = 0;
-        _db.Resources.Add(resource);
-        await _db.SaveChangesAsync();
+        await _mongo.InsertResourceAsync(resource);
         await _hub.Clients.All.SendAsync("AnalyticsChanged");
         return CreatedAtAction(nameof(Get), new { id = resource.Id }, resource);
     }
@@ -34,10 +33,15 @@ public class ResourceApiController : ControllerBase
     public async Task<IActionResult> Update(int id, Resource resource)
     {
         if (id != resource.Id) return BadRequest();
-        var existing = await _db.Resources.FindAsync(id);
+        var existing = await _mongo.Resources.Find(x => x.Id == id).FirstOrDefaultAsync();
         if (existing is null) return NotFound();
-        _db.Entry(existing).CurrentValues.SetValues(resource);
-        await _db.SaveChangesAsync();
+        existing.Name = resource.Name;
+        existing.AvailableQuantity = resource.AvailableQuantity;
+        existing.AllocatedQuantity = resource.AllocatedQuantity;
+        existing.DeployedQuantity = resource.DeployedQuantity;
+        existing.AgencyId = resource.AgencyId;
+        existing.ResourceCategoryId = resource.ResourceCategoryId;
+        await _mongo.Resources.ReplaceOneAsync(x => x.Id == id, existing);
         await _hub.Clients.All.SendAsync("AnalyticsChanged");
         return NoContent();
     }
@@ -45,10 +49,9 @@ public class ResourceApiController : ControllerBase
     [HttpDelete("{id:int}")]
     public async Task<IActionResult> Delete(int id)
     {
-        var resource = await _db.Resources.FindAsync(id);
+        var resource = await _mongo.Resources.Find(x => x.Id == id).FirstOrDefaultAsync();
         if (resource is null) return NotFound();
-        _db.Resources.Remove(resource);
-        await _db.SaveChangesAsync();
+        await _mongo.Resources.DeleteOneAsync(x => x.Id == id);
         await _hub.Clients.All.SendAsync("AnalyticsChanged");
         return NoContent();
     }

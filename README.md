@@ -2,7 +2,7 @@
 
 This repository contains two independent applications:
 
-- **DisasterRescueSystem** — ASP.NET Core MVC incident coordination app using SQL Server for operations data, MongoDB for account identity, and SignalR.
+- **DisasterRescueSystem** — ASP.NET Core MVC incident coordination app using MongoDB for operational data and account identity, and SignalR.
 - **resqnet-auth** — standalone React and Express authentication service using MongoDB. It has its own setup and is not connected to the ASP.NET application's identity database.
 
 ## DisasterRescueSystem
@@ -10,8 +10,8 @@ This repository contains two independent applications:
 ### Requirements
 
 - .NET 10 SDK
-- SQL Server LocalDB for the default development connection, or another SQL Server connection string
-- MongoDB 7+ locally or a MongoDB connection string for account storage
+- MongoDB 7+ locally or a MongoDB connection string
+- SQL Server only when importing existing operational data from a legacy SQL database
 
 ### Run locally
 
@@ -23,9 +23,9 @@ dotnet restore
 dotnet run --launch-profile http
 ```
 
-Open [http://localhost:5133](http://localhost:5133). The app applies EF Core migrations at startup. The default connection uses LocalDB and is configured in `appsettings.json`; override it with the `ConnectionStrings__DefaultConnection` environment variable when using another SQL Server.
+Open [http://localhost:5133](http://localhost:5133). Agencies, alerts, missions, resources, locations, reports, notifications, and email verification challenges are stored in MongoDB collections in the configured database. The app creates its MongoDB indexes and initial resource categories at startup.
 
-Account credentials and roles are stored in MongoDB. The default development configuration connects to `mongodb://127.0.0.1:27017` and uses the `DisasterRescueSystemIdentity` database. For another MongoDB deployment, set these server-side environment variables before starting the app:
+Account credentials and roles are stored in MongoDB as well. The default development configuration connects to `mongodb://127.0.0.1:27017` and uses the `DisasterRescueSystemIdentity` database. For another MongoDB deployment, set these server-side environment variables before starting the app:
 
 ```powershell
 $env:MongoDB__ConnectionString = "your-mongodb-connection-string"
@@ -33,6 +33,8 @@ $env:MongoDB__DatabaseName = "DisasterRescueSystemIdentity"
 ```
 
 Keep authenticated MongoDB connection strings in environment variables or a secret manager; never put them in frontend code or commit them.
+
+If the app has existing operational data in SQL Server, configure `ConnectionStrings__DefaultConnection` to that legacy database for the first startup. The app copies the operational collections into MongoDB once and records completion in MongoDB; it does not delete or modify the SQL source. The migration is retried on later startups if SQL Server is unavailable. After the completion marker exists, SQL Server is not needed for application operations.
 
 Build the app with:
 
@@ -46,12 +48,11 @@ The ASP.NET app can be built by Railway from the `DisasterRescueSystem` director
 
 Before deploying, provide Railway variables using its private variable/secrets settings:
 
-- `ConnectionStrings__DefaultConnection` — a network-accessible SQL Server connection string.
 - `MongoDB__ConnectionString` — a network-accessible MongoDB connection string.
-- `MongoDB__DatabaseName` — the Identity database name.
+- `MongoDB__DatabaseName` — the app database name for both operational data and Identity.
 - `ASPNETCORE_ENVIRONMENT` — `Production`.
 
-The checked-in development configuration points to local services (LocalDB and `127.0.0.1`); those endpoints cannot be used by a Railway container. Existing SQL Server records and MongoDB Identity accounts must be backed up and migrated to reachable hosted databases before switching the service over. Do not copy connection strings or passwords into source control. Setting `InitialAdmin__Password` only creates an administrator when that email is absent; it does not rotate an existing account's password.
+`ConnectionStrings__DefaultConnection` is only needed temporarily when importing records from an existing SQL Server deployment. A Railway container cannot use the checked-in LocalDB endpoint; provide a reachable legacy SQL Server connection for that first import, or migrate those records separately. Do not copy connection strings or passwords into source control. Setting `InitialAdmin__Password` only creates an administrator when that email is absent; it does not rotate an existing account's password.
 
 This repository is prepared for a Railway Docker build, but deployment and data migration still require an authenticated Railway project and hosted database connection details. Do not enable public networking until the administrator password is rotated and external access has been tested.
 
@@ -68,18 +69,17 @@ $env:InitialAdmin__Password = "Use-a-strong-password"
 
 The password is stored as an ASP.NET Identity hash in MongoDB. Keep real credentials out of source control.
 
-### Google sign-in
+### Firebase sign-in
 
-Google sign-in is enabled when both values are configured:
+Firebase is the only sign-in and registration flow in the MVC app. Email/password registration requires Firebase email verification; the login page also sends password-reset emails through Firebase. The server verifies Firebase ID tokens with the Firebase Admin SDK before issuing the RESQNET authentication cookie. New users receive the `RescueTeam` role. A verified Firebase email matching an existing MongoDB account links to that account and preserves its existing roles. Existing users must create and verify a Firebase account with the same email; their previous RESQNET password is no longer accepted.
 
-```powershell
-$env:Authentication__Google__ClientId = "your-google-client-id"
-$env:Authentication__Google__ClientSecret = "your-google-client-secret"
-```
+The configured `Firebase:AdminEmail` receives the `SuperAdmin` role after Firebase verifies that email during sign-in. Keep this value restricted to the intended administrator.
 
-For the HTTP development profile, add `http://localhost:5133/signin-google` as an authorized redirect URI for the Google OAuth web client. Do not commit the client secret.
+The public Firebase web-app configuration is in `appsettings.json`. Enable the **Email/Password** and **Google** providers under Firebase Authentication, and ensure `localhost` is an authorized domain for development. Configure the downloaded Firebase service-account JSON by setting `Firebase__ServiceAccountPath` to its full path in the process environment or a secret manager. Keep that JSON outside the repository; never paste its private key into `appsettings.json` or commit it. The Firebase web API key is client configuration, not the service-account credential.
 
-Disaster alerts are persisted in SQL Server and published to connected clients through the `/hubs/rescue` SignalR hub.
+Firebase CLI is only needed if you deploy to Firebase Hosting; it is not required for Firebase sign-in in this ASP.NET app.
+
+Disaster alerts are persisted in MongoDB and published to connected clients through the `/hubs/rescue` SignalR hub.
 
 ## Standalone `resqnet-auth` service
 

@@ -1,8 +1,7 @@
-using System.Data.Common;
-using DisasterRescueSystem.Data;
 using DisasterRescueSystem.Models;
+using DisasterRescueSystem.Services;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
+using MongoDB.Driver;
 
 namespace DisasterRescueSystem.Controllers.Api;
 
@@ -10,12 +9,12 @@ namespace DisasterRescueSystem.Controllers.Api;
 [Route("api/analytics")]
 public class AnalyticsApiController : ControllerBase
 {
-    private readonly ApplicationDbContext _db;
+    private readonly MongoOperationalStore _mongo;
     private readonly ILogger<AnalyticsApiController> _logger;
 
-    public AnalyticsApiController(ApplicationDbContext db, ILogger<AnalyticsApiController> logger)
+    public AnalyticsApiController(MongoOperationalStore mongo, ILogger<AnalyticsApiController> logger)
     {
-        _db = db;
+        _mongo = mongo;
         _logger = logger;
     }
 
@@ -34,61 +33,73 @@ public class AnalyticsApiController : ControllerBase
 
         try
         {
-            var alerts = _db.DisasterAlerts.AsNoTracking()
-                .Where(x => x.DateTime >= from && x.DateTime < until);
-            var missions = _db.RescueMissions.AsNoTracking()
-                .Where(x => x.AssignmentDate >= from && x.AssignmentDate < until);
-            var agencies = _db.Agencies.AsNoTracking()
-                .Where(x => x.RegisteredAtUtc >= from && x.RegisteredAtUtc < until);
+            var alertsTask = _mongo.DisasterAlerts.Find(FilterDefinition<DisasterAlert>.Empty).ToListAsync();
+            var missionsTask = _mongo.RescueMissions.Find(FilterDefinition<RescueMission>.Empty).ToListAsync();
+            var agenciesTask = _mongo.Agencies.Find(FilterDefinition<Agency>.Empty).ToListAsync();
+            var resourcesTask = _mongo.Resources.Find(FilterDefinition<Resource>.Empty).ToListAsync();
+            var assignmentsTask = _mongo.MissionAssignments.Find(FilterDefinition<MissionAssignment>.Empty).ToListAsync();
+            await Task.WhenAll(alertsTask, missionsTask, agenciesTask, resourcesTask, assignmentsTask);
 
-            var agencyCount = await _db.Agencies.CountAsync();
-            var agenciesInPeriod = await agencies.CountAsync();
-            var alertCount = await alerts.CountAsync();
-            var activeMissions = await missions.CountAsync(x =>
-                x.Status != MissionStatus.Completed && x.Status != MissionStatus.Cancelled);
-            var completedMissions = await missions.CountAsync(x => x.Status == MissionStatus.Completed);
-            var resourceTotals = await _db.Resources.AsNoTracking()
-                .GroupBy(_ => 1)
-                .Select(group => new
-                {
-                    Records = group.Count(),
-                    Available = group.Sum(x => x.AvailableQuantity),
-                    Allocated = group.Sum(x => x.AllocatedQuantity),
-                    Deployed = group.Sum(x => x.DeployedQuantity)
-                })
-                .FirstOrDefaultAsync();
+            var allAlerts = await alertsTask;
+            var allMissions = await missionsTask;
+            var allAgencies = await agenciesTask;
+            var resources = await resourcesTask;
+            var assignments = await assignmentsTask;
+            var alerts = allAlerts.Where(x => x.DateTime >= from && x.DateTime < until).ToList();
+            var missions = allMissions.Where(x => x.AssignmentDate >= from && x.AssignmentDate < until).ToList();
+            var agenciesInPeriod = allAgencies.Count(x => x.RegisteredAtUtc >= from && x.RegisteredAtUtc < until);
+            var agencyCount = allAgencies.Count;
+            var alertCount = alerts.Count;
+            var activeMissions = missions.Count(x => x.Status != MissionStatus.Completed && x.Status != MissionStatus.Cancelled);
+            var completedMissions = missions.Count(x => x.Status == MissionStatus.Completed);
+            var resourceTotals = new
+            {
+                Records = resources.Count,
+                Available = resources.Sum(x => x.AvailableQuantity),
+                Allocated = resources.Sum(x => x.AllocatedQuantity),
+                Deployed = resources.Sum(x => x.DeployedQuantity)
+            };
 
-            var dailyAlertRows = await alerts
+            var dailyAlertRows = alerts
                 .GroupBy(x => x.DateTime.Date)
                 .Select(group => new { Date = group.Key, Count = group.Count() })
                 .OrderBy(x => x.Date)
-                .ToListAsync();
+                .ToList();
             var alertTrend = ToCountTrend(dailyAlertRows.Select(x => (x.Date, x.Count)), granularity);
 
-            var statusRows = await missions
+            var statusRows = missions
                 .GroupBy(x => x.Status)
                 .Select(group => new { Status = group.Key, Count = group.Count() })
                 .OrderBy(x => x.Status)
-                .ToListAsync();
+                .ToList();
 
-            var agencyPerformance = await _db.MissionAssignments.AsNoTracking()
-                .Where(x => x.RescueMission != null
-                    && x.RescueMission.AssignmentDate >= from
-                    && x.RescueMission.AssignmentDate < until)
-                .GroupBy(x => x.Agency!.Name)
+            var missionById = allMissions.ToDictionary(x => x.Id);
+            var agencyById = allAgencies.ToDictionary(x => x.Id);
+            var agencyMissionRows = assignments
+                .Where(x => missionById.ContainsKey(x.RescueMissionId)
+                    && agencyById.ContainsKey(x.AgencyId)
+                    && missionById[x.RescueMissionId].AssignmentDate >= from
+                    && missionById[x.RescueMissionId].AssignmentDate < until)
+                .Select(x => new
+                {
+                    Agency = agencyById[x.AgencyId].Name,
+                    MissionId = x.RescueMissionId
+                });
+            var agencyPerformance = agencyMissionRows
+                .GroupBy(x => x.Agency)
                 .Select(group => new { Agency = group.Key, Missions = group.Count() })
                 .OrderByDescending(x => x.Missions)
                 .ThenBy(x => x.Agency)
                 .Take(10)
-                .ToListAsync();
+                .ToList();
 
-            var startedMissionRows = await _db.RescueMissions.AsNoTracking()
+            var startedMissionRows = allMissions
                 .Where(x => x.StartedAtUtc.HasValue
                     && x.StartedAtUtc >= from
                     && x.StartedAtUtc < until
                     && x.StartedAtUtc >= x.AssignmentDate)
                 .Select(x => new { StartedAtUtc = x.StartedAtUtc!.Value, x.AssignmentDate })
-                .ToListAsync();
+                .ToList();
             var responseTrend = startedMissionRows
                 .GroupBy(x => BucketStart(x.StartedAtUtc, granularity))
                 .OrderBy(group => group.Key)
@@ -99,33 +110,33 @@ public class AnalyticsApiController : ControllerBase
                 })
                 .ToList();
 
-            var completedRows = await _db.RescueMissions.AsNoTracking()
+            var completedRows = allMissions
                 .Where(x => x.CompletedAtUtc.HasValue && x.CompletedAtUtc >= from && x.CompletedAtUtc < until)
                 .Select(x => new { CompletedAtUtc = x.CompletedAtUtc!.Value })
-                .ToListAsync();
+                .ToList();
             var completionTrend = ToCountTrend(
                 completedRows.Select(x => (x.CompletedAtUtc, 1)),
                 granularity);
 
-            var categoryRows = await alerts
+            var categoryRows = alerts
                 .GroupBy(x => x.DisasterType)
                 .Select(group => new { Category = group.Key, Count = group.Count() })
                 .OrderByDescending(x => x.Count)
                 .ThenBy(x => x.Category)
-                .ToListAsync();
+                .ToList();
 
-            var recentAlertRows = await alerts
+            var recentAlertRows = alerts
                 .OrderByDescending(x => x.DateTime)
                 .Take(8)
                 .Select(x => new { x.Title, x.DisasterType, x.DateTime, x.Severity, x.IsActive })
-                .ToListAsync();
-            var recentMissionRows = await _db.RescueMissions.AsNoTracking()
+                .ToList();
+            var recentMissionRows = allMissions
                 .Where(x => (x.StatusUpdatedAtUtc ?? x.AssignmentDate) >= from
                     && (x.StatusUpdatedAtUtc ?? x.AssignmentDate) < until)
                 .OrderByDescending(x => x.StatusUpdatedAtUtc ?? x.AssignmentDate)
                 .Take(8)
                 .Select(x => new { x.Title, x.Status, UpdatedAt = x.StatusUpdatedAtUtc ?? x.AssignmentDate })
-                .ToListAsync();
+                .ToList();
 
             var activities = recentAlertRows.Select(x => new
                 {
@@ -177,11 +188,11 @@ public class AnalyticsApiController : ControllerBase
                 recentActivities = activities
             });
         }
-        catch (DbException ex)
+        catch (MongoException ex)
         {
-            _logger.LogError(ex, "SQL Server was unavailable while loading reports and analytics.");
+            _logger.LogError(ex, "MongoDB was unavailable while loading reports and analytics.");
             return StatusCode(StatusCodes.Status503ServiceUnavailable,
-                new { message = "Analytics data is temporarily unavailable because the operational database could not be reached." });
+                new { message = "Analytics data is temporarily unavailable because MongoDB could not be reached." });
         }
     }
 

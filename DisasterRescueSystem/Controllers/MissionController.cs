@@ -1,29 +1,31 @@
-using DisasterRescueSystem.Data;
 using DisasterRescueSystem.Hubs;
 using DisasterRescueSystem.Models;
+using DisasterRescueSystem.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.AspNetCore.SignalR;
-using Microsoft.EntityFrameworkCore;
+using MongoDB.Driver;
 
 namespace DisasterRescueSystem.Controllers;
 
 [Authorize]
 public class MissionController : Controller
 {
-    private readonly ApplicationDbContext _db;
+    private readonly MongoOperationalStore _mongo;
     private readonly IHubContext<RescueHub> _hub;
-    public MissionController(ApplicationDbContext db, IHubContext<RescueHub> hub) { _db = db; _hub = hub; }
+    public MissionController(MongoOperationalStore mongo, IHubContext<RescueHub> hub) { _mongo = mongo; _hub = hub; }
 
-    public async Task<IActionResult> Index() => View(await _db.RescueMissions.Include(x => x.Assignments).ThenInclude(x => x.Agency).OrderByDescending(x => x.AssignmentDate).ToListAsync());
+    public async Task<IActionResult> Index() => View(await _mongo.GetMissionsWithAssignmentsAsync());
 
     [Authorize(Roles = "SuperAdmin,EmergencyAuthority")]
     [HttpGet]
     public async Task<IActionResult> Create()
     {
-        ViewBag.AgencyId = new SelectList(await _db.Agencies.Where(x => x.Status == AgencyStatus.Approved).ToListAsync(), "Id", "Name");
-        ViewBag.Disasters = new SelectList(await _db.DisasterAlerts.Where(x => x.IsActive).ToListAsync(), "Id", "Title");
+        var agencies = await _mongo.Agencies.Find(x => x.Status == AgencyStatus.Approved).ToListAsync();
+        var alerts = await _mongo.DisasterAlerts.Find(x => x.IsActive).ToListAsync();
+        ViewBag.AgencyId = new SelectList(agencies, "Id", "Name");
+        ViewBag.Disasters = new SelectList(alerts, "Id", "Title");
         return View(new RescueMission());
     }
 
@@ -37,10 +39,8 @@ public class MissionController : Controller
         mission.Status = MissionStatus.Assigned;
         mission.AssignmentDate = now;
         mission.StatusUpdatedAtUtc = now;
-        _db.RescueMissions.Add(mission);
-        await _db.SaveChangesAsync();
-        _db.MissionAssignments.Add(new MissionAssignment { RescueMissionId = mission.Id, AgencyId = agencyId });
-        await _db.SaveChangesAsync();
+        await _mongo.InsertMissionAsync(mission);
+        await _mongo.InsertAssignmentAsync(new MissionAssignment { RescueMissionId = mission.Id, AgencyId = agencyId });
         await _hub.Clients.All.SendAsync("AnalyticsChanged");
         TempData["Success"] = "Mission created and agency assigned.";
         return RedirectToAction(nameof(Index));
@@ -50,7 +50,7 @@ public class MissionController : Controller
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> UpdateStatus(int id, MissionStatus status)
     {
-        var mission = await _db.RescueMissions.FindAsync(id);
+        var mission = await _mongo.RescueMissions.Find(x => x.Id == id).FirstOrDefaultAsync();
         if (mission is null) return NotFound();
         if (mission.Status != status)
         {
@@ -61,7 +61,7 @@ public class MissionController : Controller
                 mission.StartedAtUtc = now;
             mission.CompletedAtUtc = status == MissionStatus.Completed ? now : null;
         }
-        await _db.SaveChangesAsync();
+        await _mongo.RescueMissions.ReplaceOneAsync(x => x.Id == id, mission);
         await _hub.Clients.All.SendAsync("AnalyticsChanged");
         return RedirectToAction(nameof(Index));
     }

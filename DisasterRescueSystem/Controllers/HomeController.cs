@@ -1,38 +1,38 @@
 using System.Diagnostics;
-using System.Data.Common;
-using DisasterRescueSystem.Data;
 using DisasterRescueSystem.Models;
+using DisasterRescueSystem.Services;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
+using MongoDB.Driver;
 
 namespace DisasterRescueSystem.Controllers;
 
 public class HomeController : Controller
 {
-    private readonly ApplicationDbContext _db;
-    private readonly ILogger<HomeController> _logger;
-    public HomeController(ApplicationDbContext db, ILogger<HomeController> logger) { _db = db; _logger = logger; }
+    private readonly MongoOperationalStore _mongo;
+    public HomeController(MongoOperationalStore mongo) => _mongo = mongo;
 
     public async Task<IActionResult> Index()
     {
-        ViewBag.RegisteredAgencies = await _db.Agencies.CountAsync();
-        ViewBag.VerifiedAgencies = await _db.Agencies.CountAsync(x => x.Status == AgencyStatus.Approved);
-        ViewBag.PendingApprovals = await _db.Agencies.CountAsync(x => x.Status == AgencyStatus.Pending);
-        ViewBag.ActiveAlerts = await _db.DisasterAlerts.CountAsync(x => x.IsActive);
-        ViewBag.ActiveMissions = await _db.RescueMissions.CountAsync(x => x.Status != MissionStatus.Completed && x.Status != MissionStatus.Cancelled);
-        ViewBag.CompletedMissions = await _db.RescueMissions.CountAsync(x => x.Status == MissionStatus.Completed);
-        ViewBag.TotalTeams = await _db.RescueTeams.CountAsync();
-        ViewBag.AvailableTeams = await _db.RescueTeams.CountAsync(x => x.IsAvailable);
-        ViewBag.DeployedTeams = await _db.RescueTeams.CountAsync(x => !x.IsAvailable);
-        ViewBag.DeployedResources = await _db.Resources.SumAsync(x => (int?)x.DeployedQuantity) ?? 0;
-        ViewBag.AvailableResources = await _db.Resources.SumAsync(x => (int?)x.AvailableQuantity) ?? 0;
-        ViewBag.RecentAlerts = await _db.DisasterAlerts.OrderByDescending(x => x.DateTime).Take(5).ToListAsync();
-        ViewBag.RecentMissions = await _db.RescueMissions.OrderByDescending(x => x.AssignmentDate).Take(5).ToListAsync();
-        ViewBag.Agencies = await _db.Agencies
-            .AsNoTracking()
-            .Include(x => x.Locations)
-            .OrderBy(x => x.Name)
-            .ToListAsync();
+        var agencies = await _mongo.Agencies.Find(FilterDefinition<Agency>.Empty).ToListAsync();
+        var alerts = await _mongo.DisasterAlerts.Find(FilterDefinition<DisasterAlert>.Empty).ToListAsync();
+        var missions = await _mongo.RescueMissions.Find(FilterDefinition<RescueMission>.Empty).ToListAsync();
+        var teams = await _mongo.RescueTeams.Find(FilterDefinition<RescueTeam>.Empty).ToListAsync();
+        var resources = await _mongo.Resources.Find(FilterDefinition<Resource>.Empty).ToListAsync();
+        ViewBag.RegisteredAgencies = agencies.Count;
+        ViewBag.VerifiedAgencies = agencies.Count(x => x.Status == AgencyStatus.Approved);
+        ViewBag.PendingApprovals = agencies.Count(x => x.Status == AgencyStatus.Pending);
+        ViewBag.ActiveAlerts = alerts.Count(x => x.IsActive);
+        ViewBag.ActiveMissions = missions.Count(x => x.Status != MissionStatus.Completed && x.Status != MissionStatus.Cancelled);
+        ViewBag.CompletedMissions = missions.Count(x => x.Status == MissionStatus.Completed);
+        ViewBag.TotalTeams = teams.Count;
+        ViewBag.AvailableTeams = teams.Count(x => x.IsAvailable);
+        ViewBag.DeployedTeams = teams.Count(x => !x.IsAvailable);
+        ViewBag.DeployedResources = resources.Sum(x => x.DeployedQuantity);
+        ViewBag.AvailableResources = resources.Sum(x => x.AvailableQuantity);
+        ViewBag.RecentAlerts = alerts.OrderByDescending(x => x.DateTime).Take(5).ToList();
+        ViewBag.RecentMissions = missions.OrderByDescending(x => x.AssignmentDate).Take(5).ToList();
+        await _mongo.AttachAgencyLocationsAsync(agencies);
+        ViewBag.Agencies = agencies.OrderBy(x => x.Name).ToList();
         return View();
     }
 
@@ -40,15 +40,8 @@ public class HomeController : Controller
 
     public async Task<IActionResult> Reports()
     {
-        try
-        {
-            ViewBag.ActiveAlerts = await _db.DisasterAlerts.CountAsync(x => x.IsActive);
-        }
-        catch (DbException ex)
-        {
-            _logger.LogWarning(ex, "SQL Server was unavailable while rendering reports navigation.");
-            ViewBag.ActiveAlerts = 0;
-        }
+        var alerts = await _mongo.DisasterAlerts.Find(FilterDefinition<DisasterAlert>.Empty).ToListAsync();
+        ViewBag.ActiveAlerts = alerts.Count(x => x.IsActive);
         return View("Privacy");
     }
     [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]

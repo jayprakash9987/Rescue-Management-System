@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using DisasterRescueSystem.Models;
 using Microsoft.AspNetCore.Identity;
+using MongoDB.Bson;
 using MongoDB.Driver;
 
 namespace DisasterRescueSystem.Services;
@@ -34,6 +35,15 @@ public sealed class MongoUserStore :
             Builders<ApplicationUser>.IndexKeys.Ascending(user => user.NormalizedEmail),
             new CreateIndexOptions { Unique = true, Name = "UX_AspNetUsers_NormalizedEmail" });
         _users.Indexes.CreateOne(emailIndex);
+        var firebaseUidIndex = new CreateIndexModel<ApplicationUser>(
+            Builders<ApplicationUser>.IndexKeys.Ascending(user => user.FirebaseUid),
+            new CreateIndexOptions<ApplicationUser>
+            {
+                Unique = true,
+                Name = "UX_AspNetUsers_FirebaseUid",
+                PartialFilterExpression = Builders<ApplicationUser>.Filter.Type(user => user.FirebaseUid, BsonType.String)
+            });
+        _users.Indexes.CreateOne(firebaseUidIndex);
     }
 
     public async Task<IdentityResult> CreateAsync(ApplicationUser user, CancellationToken cancellationToken)

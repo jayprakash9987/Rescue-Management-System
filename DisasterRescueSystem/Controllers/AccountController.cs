@@ -1,8 +1,11 @@
-using System.Security.Claims;
+using System.Text.Json;
 using DisasterRescueSystem.Models;
-using Microsoft.AspNetCore.Authentication;
+using DisasterRescueSystem.Services;
+using FirebaseAdmin.Auth;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using MongoDB.Driver;
 
 namespace DisasterRescueSystem.Controllers;
 
@@ -12,46 +15,29 @@ public class AccountController : Controller
     private readonly UserManager<ApplicationUser> _users;
     private readonly IConfiguration _configuration;
     private readonly ILogger<AccountController> _logger;
+    private readonly FirebaseAuthConfiguration _firebase;
+    private readonly IMongoCollection<ApplicationUser> _mongoUsers;
 
     public AccountController(
         SignInManager<ApplicationUser> signIn,
         UserManager<ApplicationUser> users,
         IConfiguration configuration,
-        ILogger<AccountController> logger)
+        ILogger<AccountController> logger,
+        FirebaseAuthConfiguration firebase,
+        IMongoDatabase database)
     {
         _signIn = signIn;
         _users = users;
         _configuration = configuration;
         _logger = logger;
+        _firebase = firebase;
+        _mongoUsers = database.GetCollection<ApplicationUser>("AspNetUsers");
     }
 
     [HttpGet]
-    public IActionResult Login(string? returnUrl = null, string? error = null)
+    public IActionResult Login(string? returnUrl = null)
     {
         SetAuthViewData(returnUrl);
-        if (error == "google") ModelState.AddModelError("", "Google sign-in was cancelled or could not be completed.");
-        return View();
-    }
-
-    [HttpPost]
-    [ValidateAntiForgeryToken]
-    public async Task<IActionResult> Login(string email, string password, bool rememberMe = false, string? returnUrl = null)
-    {
-        var user = await _users.FindByEmailAsync(email);
-        if (user is not null)
-        {
-            var result = await _signIn.PasswordSignInAsync(user, password, rememberMe, lockoutOnFailure: true);
-            if (result.Succeeded) return RedirectToLocal(returnUrl);
-            if (result.IsLockedOut)
-            {
-                SetAuthViewData(returnUrl);
-                ModelState.AddModelError("", "This account is locked. Please try again later.");
-                return View();
-            }
-        }
-
-        SetAuthViewData(returnUrl);
-        ModelState.AddModelError("", "Invalid email or password.");
         return View();
     }
 
@@ -62,139 +48,129 @@ public class AccountController : Controller
         return View();
     }
 
+    [AllowAnonymous]
     [HttpPost]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> Register(RegisterViewModel model, string? returnUrl = null)
+    public async Task<IActionResult> FirebaseLogin([FromBody] FirebaseLoginRequest request)
     {
-        SetAuthViewData(returnUrl);
-        if (!ModelState.IsValid) return View(model);
+        if (request is null || string.IsNullOrWhiteSpace(request.IdToken))
+            return BadRequest(new { message = "A Firebase ID token is required." });
+        if (!_firebase.IsEnabled)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                new { message = "Firebase sign-in is not configured on this server." });
 
-        var user = new ApplicationUser
+        FirebaseToken token;
+        try
         {
-            UserName = model.Email,
-            Email = model.Email,
-            FullName = model.FullName
-        };
-        var createResult = await _users.CreateAsync(user, model.Password);
-        if (!createResult.Succeeded)
+            token = await _firebase.AdminAuth!.VerifyIdTokenAsync(request.IdToken, checkRevoked: true);
+        }
+        catch (FirebaseAuthException ex)
         {
-            AddIdentityErrors(createResult);
-            return View(model);
+            _logger.LogWarning(ex, "Firebase rejected a sign-in token.");
+            return Unauthorized(new { message = "Firebase sign-in could not be verified. Please try again." });
         }
 
-        var roleResult = await _users.AddToRoleAsync(user, "RescueTeam");
-        if (!roleResult.Succeeded)
-        {
-            AddIdentityErrors(roleResult);
-            var deleteResult = await _users.DeleteAsync(user);
-            if (!deleteResult.Succeeded)
-                _logger.LogError("Could not remove newly registered user {UserId} after role assignment failed.", user.Id);
-            return View(model);
-        }
+        var email = ReadFirebaseClaim(token, "email");
+        var emailVerified = token.Claims.TryGetValue("email_verified", out var verifiedClaim)
+            && bool.TryParse(verifiedClaim?.ToString(), out var verified)
+            && verified;
+        if (!emailVerified || string.IsNullOrWhiteSpace(email))
+            return Unauthorized(new { message = "Use a Firebase account with a verified email address." });
 
-        await _signIn.SignInAsync(user, isPersistent: false);
-        return RedirectToLocal(returnUrl);
-    }
+        var user = await _mongoUsers.Find(item => item.FirebaseUid == token.Uid).FirstOrDefaultAsync();
+        user ??= await _users.FindByEmailAsync(email);
+        if (user is not null && !string.IsNullOrWhiteSpace(user.FirebaseUid)
+            && !string.Equals(user.FirebaseUid, token.Uid, StringComparison.Ordinal))
+            return Conflict(new { message = "This email address is linked to a different Firebase account." });
 
-    [HttpGet]
-    public IActionResult GoogleLogin(string? returnUrl = null, bool isRegister = false)
-    {
-        if (!IsGoogleConfigured())
-        {
-            TempData["AuthError"] = "Google sign-in is not configured yet.";
-            return RedirectToAction(isRegister ? nameof(Register) : nameof(Login), new { returnUrl });
-        }
-
-        var callbackUrl = Url.Action(nameof(GoogleCallback), "Account", new { returnUrl });
-        var properties = _signIn.ConfigureExternalAuthenticationProperties("Google", callbackUrl!);
-        return Challenge(properties, "Google");
-    }
-
-    [HttpGet]
-    public async Task<IActionResult> GoogleCallback(string? returnUrl = null)
-    {
-        var info = await _signIn.GetExternalLoginInfoAsync();
-        if (info is null)
-        {
-            TempData["AuthError"] = "Google sign-in could not be completed. Please try again.";
-            return RedirectToAction(nameof(Login), new { returnUrl });
-        }
-
-        await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
-
-        var user = await _users.FindByLoginAsync(info.LoginProvider, info.ProviderKey);
         var createdNewUser = false;
         if (user is null)
         {
-            var email = info.Principal.FindFirstValue(ClaimTypes.Email);
-            var emailVerified = bool.TryParse(info.Principal.FindFirstValue("email_verified"), out var verified) && verified;
-            if (string.IsNullOrWhiteSpace(email) || !emailVerified)
+            user = new ApplicationUser
             {
-                TempData["AuthError"] = "Google must provide a verified email address to continue.";
-                return RedirectToAction(nameof(Login), new { returnUrl });
-            }
-
-            user = await _users.FindByEmailAsync(email);
-            if (user is null)
+                UserName = email,
+                Email = email,
+                EmailConfirmed = true,
+                FullName = ReadFirebaseClaim(token, "name") ?? email,
+                FirebaseUid = token.Uid
+            };
+            var createResult = await _users.CreateAsync(user);
+            if (!createResult.Succeeded)
             {
-                var fullName = info.Principal.FindFirstValue(ClaimTypes.Name);
-                user = new ApplicationUser
-                {
-                    UserName = email,
-                    Email = email,
-                    EmailConfirmed = true,
-                    FullName = string.IsNullOrWhiteSpace(fullName) ? email : fullName
-                };
-
-                var createResult = await _users.CreateAsync(user);
-                if (!createResult.Succeeded)
-                {
-                    _logger.LogWarning("Google account creation failed: {Errors}", string.Join("; ", createResult.Errors.Select(error => error.Code)));
-                    TempData["AuthError"] = "An account could not be created for this Google account.";
-                    return RedirectToAction(nameof(Login), new { returnUrl });
-                }
-                createdNewUser = true;
-
-                var roleResult = await _users.AddToRoleAsync(user, "RescueTeam");
-                if (!roleResult.Succeeded)
-                {
-                    _logger.LogError("Could not assign RescueTeam role to Google user {UserId}: {Errors}",
-                        user.Id, string.Join("; ", roleResult.Errors.Select(error => error.Code)));
-                    await DeleteUnlinkedUserAsync(user);
-                    TempData["AuthError"] = "An account could not be assigned the required role.";
-                    return RedirectToAction(nameof(Login), new { returnUrl });
-                }
+                _logger.LogWarning("Firebase account synchronization failed: {Errors}",
+                    string.Join("; ", createResult.Errors.Select(error => error.Code)));
+                return Conflict(new { message = "A RESQNET account could not be created for this Firebase user." });
             }
-            else if (!user.EmailConfirmed)
+            createdNewUser = true;
+
+            var roleResult = await _users.AddToRoleAsync(user, "RescueTeam");
+            if (!roleResult.Succeeded)
+            {
+                _logger.LogError("Could not assign RescueTeam to Firebase user {UserId}: {Errors}",
+                    user.Id, string.Join("; ", roleResult.Errors.Select(error => error.Code)));
+                await DeleteUnlinkedUserAsync(user);
+                return StatusCode(StatusCodes.Status500InternalServerError,
+                    new { message = "The Firebase account could not be assigned an application role." });
+            }
+        }
+        else
+        {
+            if (await _users.IsLockedOutAsync(user))
+                return StatusCode(StatusCodes.Status403Forbidden,
+                    new { message = "This account is locked. Please contact an administrator." });
+
+            var changed = false;
+            if (string.IsNullOrWhiteSpace(user.FirebaseUid))
+            {
+                user.FirebaseUid = token.Uid;
+                changed = true;
+            }
+            if (!user.EmailConfirmed)
             {
                 user.EmailConfirmed = true;
+                changed = true;
+            }
+            if (string.IsNullOrWhiteSpace(user.FullName))
+            {
+                user.FullName = ReadFirebaseClaim(token, "name") ?? email;
+                changed = true;
+            }
+            if (changed)
+            {
                 var updateResult = await _users.UpdateAsync(user);
                 if (!updateResult.Succeeded)
                 {
-                    TempData["AuthError"] = "Your account could not be verified.";
-                    return RedirectToAction(nameof(Login), new { returnUrl });
+                    _logger.LogWarning("Could not link Firebase user {UserId}: {Errors}",
+                        user.Id, string.Join("; ", updateResult.Errors.Select(error => error.Code)));
+                    return Conflict(new { message = "The Firebase account could not be linked to this RESQNET account." });
                 }
             }
+        }
 
-            var loginResult = await _users.AddLoginAsync(user, info);
-            if (!loginResult.Succeeded)
+        var configuredAdminEmail = _configuration["Firebase:AdminEmail"];
+        if (!string.IsNullOrWhiteSpace(configuredAdminEmail)
+            && string.Equals(email, configuredAdminEmail.Trim(), StringComparison.OrdinalIgnoreCase)
+            && !await _users.IsInRoleAsync(user, "SuperAdmin"))
+        {
+            var adminRoleResult = await _users.AddToRoleAsync(user, "SuperAdmin");
+            if (!adminRoleResult.Succeeded)
             {
-                _logger.LogWarning("Could not link Google login to user {UserId}: {Errors}",
-                    user.Id, string.Join("; ", loginResult.Errors.Select(error => error.Code)));
-                if (createdNewUser) await DeleteUnlinkedUserAsync(user);
-                TempData["AuthError"] = "This Google account could not be linked to your account.";
-                return RedirectToAction(nameof(Login), new { returnUrl });
+                _logger.LogError("Could not grant SuperAdmin to configured Firebase admin {UserId}: {Errors}",
+                    user.Id, string.Join("; ", adminRoleResult.Errors.Select(error => error.Code)));
+                return StatusCode(StatusCodes.Status500InternalServerError,
+                    new { message = "The account could not be assigned the administrator role." });
             }
         }
 
-        if (await _users.IsLockedOutAsync(user))
-        {
-            TempData["AuthError"] = "This account is locked. Please contact an administrator.";
-            return RedirectToAction(nameof(Login), new { returnUrl });
-        }
+        if (createdNewUser && await _users.IsLockedOutAsync(user))
+            return StatusCode(StatusCodes.Status403Forbidden,
+                new { message = "This account is locked. Please contact an administrator." });
 
         await _signIn.SignInAsync(user, isPersistent: false);
-        return RedirectToLocal(returnUrl);
+        var redirectUrl = Url.IsLocalUrl(request.ReturnUrl)
+            ? request.ReturnUrl!
+            : Url.Action("Index", "Home")!;
+        return Ok(new { redirectUrl });
     }
 
     [HttpPost]
@@ -205,30 +181,25 @@ public class AccountController : Controller
     [HttpGet]
     public IActionResult AccessDenied() => View();
 
-    private bool IsGoogleConfigured() =>
-        !string.IsNullOrWhiteSpace(_configuration["Authentication:Google:ClientId"]) &&
-        !string.IsNullOrWhiteSpace(_configuration["Authentication:Google:ClientSecret"]);
-
     private void SetAuthViewData(string? returnUrl)
     {
         ViewBag.ReturnUrl = returnUrl;
-        ViewBag.GoogleConfigured = IsGoogleConfigured();
+        ViewBag.FirebaseConfigured = _firebase.IsEnabled;
+        ViewBag.FirebaseWebConfigJson = JsonSerializer.Serialize(
+            _firebase.WebConfig,
+            new JsonSerializerOptions(JsonSerializerDefaults.Web));
         if (TempData["AuthError"] is string error) ModelState.AddModelError("", error);
     }
 
-    private void AddIdentityErrors(IdentityResult result)
-    {
-        foreach (var error in result.Errors)
-            ModelState.AddModelError("", error.Description);
-    }
+    private static string? ReadFirebaseClaim(FirebaseToken token, string claimName) =>
+        token.Claims.TryGetValue(claimName, out var value) ? value?.ToString() : null;
+
+    public sealed record FirebaseLoginRequest(string IdToken, string? ReturnUrl);
 
     private async Task DeleteUnlinkedUserAsync(ApplicationUser user)
     {
         var result = await _users.DeleteAsync(user);
         if (!result.Succeeded)
-            _logger.LogError("Could not remove unlinked Google user {UserId}.", user.Id);
+            _logger.LogError("Could not remove unlinked Firebase user {UserId}.", user.Id);
     }
-
-    private IActionResult RedirectToLocal(string? returnUrl) =>
-        Url.IsLocalUrl(returnUrl) ? LocalRedirect(returnUrl!) : RedirectToAction("Index", "Home");
 }

@@ -1,20 +1,20 @@
-using DisasterRescueSystem.Data;
 using DisasterRescueSystem.Hubs;
 using DisasterRescueSystem.Models;
+using DisasterRescueSystem.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
-using Microsoft.EntityFrameworkCore;
+using MongoDB.Driver;
 
 namespace DisasterRescueSystem.Controllers;
 
 public class AgencyController : Controller
 {
-    private readonly ApplicationDbContext _db;
+    private readonly MongoOperationalStore _mongo;
     private readonly IWebHostEnvironment _environment;
     private readonly IHubContext<RescueHub> _hub;
-    public AgencyController(ApplicationDbContext db, IWebHostEnvironment environment, IHubContext<RescueHub> hub)
-    { _db = db; _environment = environment; _hub = hub; }
+    public AgencyController(MongoOperationalStore mongo, IWebHostEnvironment environment, IHubContext<RescueHub> hub)
+    { _mongo = mongo; _environment = environment; _hub = hub; }
 
     [HttpGet] public IActionResult Register() => View(new Agency());
 
@@ -34,8 +34,7 @@ public class AgencyController : Controller
         }
         agency.Status = AgencyStatus.Pending;
         agency.RegisteredAtUtc = DateTime.UtcNow;
-        _db.Agencies.Add(agency);
-        await _db.SaveChangesAsync();
+        await _mongo.InsertAgencyAsync(agency);
         await _hub.Clients.All.SendAsync("AnalyticsChanged");
         TempData["Success"] = "Registration submitted successfully. It is pending administrator approval.";
         return RedirectToAction(nameof(Register));
@@ -44,40 +43,32 @@ public class AgencyController : Controller
     [Authorize]
     public async Task<IActionResult> Index(string? search)
     {
-        var agenciesQuery = _db.Agencies
-            .AsNoTracking()
-            .Include(x => x.Locations)
-            .AsQueryable();
+        var agencies = await _mongo.Agencies
+            .Find(FilterDefinition<Agency>.Empty)
+            .SortByDescending(x => x.RegisteredAtUtc)
+            .ThenByDescending(x => x.Id)
+            .ToListAsync();
+        await _mongo.AttachAgencyLocationsAsync(agencies);
         search = search?.Trim();
         if (!string.IsNullOrWhiteSpace(search))
         {
-            agenciesQuery = agenciesQuery.Where(x =>
+            agencies = agencies.Where(x =>
                 x.Name.Contains(search) ||
                 x.Category.Contains(search) ||
                 x.RegistrationNumber.Contains(search) ||
                 x.Address.Contains(search) ||
                 x.District.Contains(search) ||
-                x.State.Contains(search));
+                x.State.Contains(search)).ToList();
         }
 
         ViewBag.Search = search ?? string.Empty;
-        var agencies = await agenciesQuery
-            .OrderByDescending(x => x.RegisteredAtUtc)
-            .ThenByDescending(x => x.Id)
-            .ToListAsync();
         return View(agencies);
     }
 
     [Authorize]
     public async Task<IActionResult> Details(int id)
     {
-        var agency = await _db.Agencies
-            .AsNoTracking()
-            .AsSplitQuery()
-            .Include(x => x.Locations.OrderByDescending(location => location.UpdatedAt))
-            .Include(x => x.Resources)
-                .ThenInclude(resource => resource.Category)
-            .FirstOrDefaultAsync(x => x.Id == id);
+        var agency = await _mongo.GetAgencyWithDetailsAsync(id);
         return agency is null ? NotFound() : View(agency);
     }
 
@@ -86,10 +77,10 @@ public class AgencyController : Controller
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Verify(int id, AgencyStatus status)
     {
-        var agency = await _db.Agencies.FindAsync(id);
+        var agency = await _mongo.Agencies.Find(x => x.Id == id).FirstOrDefaultAsync();
         if (agency is null) return NotFound();
         agency.Status = status;
-        await _db.SaveChangesAsync();
+        await _mongo.Agencies.ReplaceOneAsync(x => x.Id == id, agency);
         await _hub.Clients.All.SendAsync("AnalyticsChanged");
         TempData["Success"] = $"Agency status changed to {status}.";
         return RedirectToAction(nameof(Index));

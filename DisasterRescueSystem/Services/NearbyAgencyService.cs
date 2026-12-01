@@ -1,6 +1,5 @@
-using DisasterRescueSystem.Data;
 using DisasterRescueSystem.Models;
-using Microsoft.EntityFrameworkCore;
+using MongoDB.Driver;
 
 namespace DisasterRescueSystem.Services;
 
@@ -26,16 +25,24 @@ public interface INearbyAgencyService
 
 public class NearbyAgencyService : INearbyAgencyService
 {
-    private readonly ApplicationDbContext _db;
-    public NearbyAgencyService(ApplicationDbContext db) => _db = db;
+    private readonly MongoOperationalStore _mongo;
+    public NearbyAgencyService(MongoOperationalStore mongo) => _mongo = mongo;
 
     public async Task<IReadOnlyList<NearbyAgency>> FindNearbyAsync(double latitude, double longitude, double radiusKm)
     {
         if (!IsValidCoordinates(latitude, longitude) || !double.IsFinite(radiusKm) || radiusKm < 0)
             return Array.Empty<NearbyAgency>();
 
-        var agencies = await _db.Agencies.AsNoTracking().AsSplitQuery().Include(x => x.Resources).Include(x => x.Locations)
-            .Where(x => x.Status == AgencyStatus.Approved).ToListAsync();
+        var agencies = await _mongo.Agencies.Find(x => x.Status == AgencyStatus.Approved).ToListAsync();
+        await _mongo.AttachAgencyLocationsAsync(agencies);
+        var agencyIds = agencies.Select(x => x.Id).ToList();
+        var resources = await _mongo.Resources.Find(x => agencyIds.Contains(x.AgencyId)).ToListAsync();
+        var resourcesByAgency = resources.GroupBy(x => x.AgencyId)
+            .ToDictionary(group => group.Key, group => (ICollection<Resource>)group.ToList());
+        foreach (var agency in agencies)
+            agency.Resources = resourcesByAgency.TryGetValue(agency.Id, out var agencyResources)
+                ? agencyResources
+                : new List<Resource>();
 
         return agencies.Select(a =>
         {

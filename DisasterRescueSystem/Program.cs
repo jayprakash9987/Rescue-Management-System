@@ -1,13 +1,50 @@
 using DisasterRescueSystem.Data;
 using DisasterRescueSystem.Models;
 using DisasterRescueSystem.Services;
-using Microsoft.AspNetCore.Authentication;
+using FirebaseAdmin;
+using FirebaseAdmin.Auth;
+using Google.Apis.Auth.OAuth2;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using MongoDB.Bson;
 using MongoDB.Driver;
 
 var builder = WebApplication.CreateBuilder(args);
+
+var firebaseProjectId = builder.Configuration["Firebase:ProjectId"];
+var firebaseServiceAccountPath = builder.Configuration["Firebase:ServiceAccountPath"]
+    ?? builder.Configuration["GOOGLE_APPLICATION_CREDENTIALS"];
+FirebaseAuth? firebaseAdminAuth = null;
+if (!string.IsNullOrWhiteSpace(firebaseServiceAccountPath))
+{
+    if (!File.Exists(firebaseServiceAccountPath))
+        throw new InvalidOperationException("Firebase service-account file was not found at the configured path.");
+    if (string.IsNullOrWhiteSpace(firebaseProjectId))
+        throw new InvalidOperationException("Configure Firebase:ProjectId when Firebase service-account credentials are provided.");
+
+    var firebaseApp = FirebaseApp.Create(new AppOptions
+    {
+        Credential = CredentialFactory.FromFile<ServiceAccountCredential>(firebaseServiceAccountPath).ToGoogleCredential(),
+        ProjectId = firebaseProjectId
+    }, "resqnet-disaster-system");
+    firebaseAdminAuth = FirebaseAuth.GetAuth(firebaseApp);
+}
+
+var firebaseWeb = builder.Configuration.GetSection("Firebase:Web");
+var firebaseWebConfig = new FirebaseWebConfig(
+    firebaseWeb["ApiKey"] ?? string.Empty,
+    firebaseWeb["AuthDomain"] ?? string.Empty,
+    firebaseWeb["ProjectId"] ?? firebaseProjectId ?? string.Empty,
+    firebaseWeb["StorageBucket"] ?? string.Empty,
+    firebaseWeb["MessagingSenderId"] ?? string.Empty,
+    firebaseWeb["AppId"] ?? string.Empty);
+var firebaseWebConfigured = !string.IsNullOrWhiteSpace(firebaseWebConfig.ApiKey)
+    && !string.IsNullOrWhiteSpace(firebaseWebConfig.AuthDomain)
+    && !string.IsNullOrWhiteSpace(firebaseWebConfig.ProjectId)
+    && !string.IsNullOrWhiteSpace(firebaseWebConfig.AppId);
+builder.Services.AddSingleton(new FirebaseAuthConfiguration(
+    firebaseAdminAuth,
+    firebaseWebConfigured ? firebaseWebConfig : null));
 
 var mongoConnectionString = builder.Configuration["MongoDB:ConnectionString"];
 var mongoDatabaseName = builder.Configuration["MongoDB:DatabaseName"];
@@ -18,8 +55,14 @@ builder.Services.AddSingleton<IMongoClient>(_ => new MongoClient(mongoConnection
 builder.Services.AddSingleton<IMongoDatabase>(services =>
     services.GetRequiredService<IMongoClient>().GetDatabase(mongoDatabaseName));
 
-builder.Services.AddDbContext<ApplicationDbContext>(options =>
-    options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
+var legacySqlConnectionString = builder.Configuration.GetConnectionString("DefaultConnection");
+if (!string.IsNullOrWhiteSpace(legacySqlConnectionString))
+{
+    builder.Services.AddDbContext<LegacySqlDbContext>(options =>
+        options.UseSqlServer(legacySqlConnectionString));
+}
+builder.Services.AddSingleton<MongoLegacyDataMigrator>();
+builder.Services.AddSingleton<MongoOperationalStore>();
 
 builder.Services.AddIdentity<ApplicationUser, ApplicationRole>(options =>
 {
@@ -33,27 +76,6 @@ builder.Services.AddIdentity<ApplicationUser, ApplicationRole>(options =>
 .AddRoleStore<MongoRoleStore>()
 .AddDefaultTokenProviders();
 
-var authentication = builder.Services.AddAuthentication();
-
-var googleClientId = builder.Configuration["Authentication:Google:ClientId"];
-var googleClientSecret = builder.Configuration["Authentication:Google:ClientSecret"];
-if (!string.IsNullOrWhiteSpace(googleClientId) && !string.IsNullOrWhiteSpace(googleClientSecret))
-{
-    authentication.AddGoogle(options =>
-    {
-        options.ClientId = googleClientId;
-        options.ClientSecret = googleClientSecret;
-        options.SignInScheme = IdentityConstants.ExternalScheme;
-        options.ClaimActions.MapJsonKey("email_verified", "verified_email");
-        options.Events.OnRemoteFailure = context =>
-        {
-            context.Response.Redirect("/Account/Login?error=google");
-            context.HandleResponse();
-            return Task.CompletedTask;
-        };
-    });
-}
-
 builder.Services.ConfigureApplicationCookie(options =>
 {
     options.LoginPath = "/Account/Login";
@@ -62,13 +84,27 @@ builder.Services.ConfigureApplicationCookie(options =>
 
 builder.Services.AddScoped<INearbyAgencyService, NearbyAgencyService>();
 builder.Services.AddScoped<IEmailSender, SmtpEmailSender>();
+builder.Services.AddScoped<EmailOtpService>();
 builder.Services.AddControllersWithViews();
 builder.Services.AddSignalR();
 
 var app = builder.Build();
 
+if (firebaseAdminAuth is null || !firebaseWebConfigured)
+    app.Logger.LogWarning("Firebase sign-in is disabled. Configure the Firebase web settings and Firebase:ServiceAccountPath to enable it.");
+
 var identityDatabase = app.Services.GetRequiredService<IMongoDatabase>();
 await identityDatabase.RunCommandAsync<BsonDocument>(new BsonDocument("ping", 1));
+
+var operationalStore = app.Services.GetRequiredService<MongoOperationalStore>();
+if (!string.IsNullOrWhiteSpace(legacySqlConnectionString))
+{
+    using var migrationScope = app.Services.CreateScope();
+    var legacyDatabase = migrationScope.ServiceProvider.GetRequiredService<LegacySqlDbContext>();
+    await app.Services.GetRequiredService<MongoLegacyDataMigrator>()
+        .MigrateAsync(legacyDatabase, operationalStore, app.Logger);
+}
+await operationalStore.InitializeAsync();
 
 if (!app.Environment.IsDevelopment())
 {
@@ -140,31 +176,6 @@ catch (Exception ex)
 {
     app.Logger.LogCritical(ex, "MongoDB account-store initialization failed.");
     throw;
-}
-
-try
-{
-    using var scope = app.Services.CreateScope();
-    var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-    await db.Database.MigrateAsync();
-    if (!await db.ResourceCategories.AnyAsync())
-    {
-        db.ResourceCategories.AddRange(
-            new ResourceCategory { Name = "Ambulances" },
-            new ResourceCategory { Name = "Rescue Vehicles" },
-            new ResourceCategory { Name = "Boats" },
-            new ResourceCategory { Name = "Medical Kits" },
-            new ResourceCategory { Name = "Food Supplies" },
-            new ResourceCategory { Name = "Drinking Water" },
-            new ResourceCategory { Name = "Rescue Equipment" },
-            new ResourceCategory { Name = "Medical Personnel" },
-            new ResourceCategory { Name = "Volunteers" });
-    }
-    await db.SaveChangesAsync();
-}
-catch (Exception ex)
-{
-    app.Logger.LogWarning(ex, "SQL Server is not available. Configure DefaultConnection before database operations.");
 }
 
 app.Run();

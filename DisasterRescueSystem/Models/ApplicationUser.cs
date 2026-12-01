@@ -6,6 +6,7 @@ namespace DisasterRescueSystem.Models;
 public class ApplicationUser : IdentityUser
 {
     public string FullName { get; set; } = string.Empty;
+    public string? FirebaseUid { get; set; }
 
     [NotMapped]
     public List<string> RoleIds { get; set; } = [];
